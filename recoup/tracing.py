@@ -55,6 +55,7 @@ class Span:
         self.set(A.GEN_AI_USAGE_INPUT_TOKENS, reply.usage.input_tokens)
         self.set(A.GEN_AI_USAGE_OUTPUT_TOKENS, reply.usage.output_tokens)
         self.set(A.GEN_AI_USAGE_CACHE_READ_TOKENS, reply.usage.cache_read_input_tokens or 0)
+        self.set(A.GEN_AI_USAGE_CACHE_WRITE_TOKENS, reply.usage.cache_creation_input_tokens or 0)
         self.output([{"text": b.text} if b.type == "text" else {"tool": b.name, "input": b.input}
                      for b in reply.content if b.type in ("text", "tool_use")])
 

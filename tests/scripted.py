@@ -16,7 +16,7 @@ def block(name, args, i):
 
 
 def reply(content, stop="end_turn"):
-    usage = NS(input_tokens=100, output_tokens=20, cache_read_input_tokens=0)
+    usage = NS(input_tokens=100, output_tokens=20, cache_read_input_tokens=0, cache_creation_input_tokens=0)
     return NS(content=content, stop_reason=stop, model="scripted", usage=usage)
 
 

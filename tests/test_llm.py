@@ -19,7 +19,8 @@ def server(monkeypatch):
             seen.append((dict(self.headers), json.loads(self.rfile.read(int(self.headers["content-length"])))))
             stop, content = replies.pop(0)
             body = json.dumps({"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-6", "content": content,
-                               "stop_reason": stop, "usage": {"input_tokens": 9, "output_tokens": 5}}).encode()
+                               "stop_reason": stop, "usage": {"input_tokens": 9, "output_tokens": 5,
+                                                             "cache_creation_input_tokens": 7}}).encode()
             self.send_response(200)
             self.send_header("content-type", "application/json")
             self.end_headers()
@@ -52,6 +53,8 @@ def test_request_shape_and_history_round_trip(server, tmp_path):
     assert headers["anthropic-beta"] == "server-side-fallback-2026-07-01"
     assert not {"temperature", "tool_choice", "thinking"} & set(body)
     assert body["messages"][1]["content"][0] == thinking  # thinking blocks go back unchanged
+    spans = [json.loads(row) for row in (tmp_path / "trace.jsonl").read_text().splitlines()]
+    assert [s["attributes"]["gen_ai.usage.cache_write_tokens"] for s in spans] == [7, 7]  # needed to work out the real cost
     assert {t["name"] for t in body["tools"]} >= {"set_plan", "dispute", "clear_line", "ask_owner"}
 
 
