@@ -31,7 +31,7 @@ safe to pay.
 You need Python 3.11, 3.12 or 3.13 and access to the Claude API.
 
 ```bash
-git clone <this repository> && cd recoup
+git clone https://github.com/farahelzein/recoup && cd recoup
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"

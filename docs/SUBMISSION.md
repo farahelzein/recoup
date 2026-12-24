@@ -15,7 +15,7 @@ paperwork, checks every line, and shows the exact rows that prove each overcharg
 drafts the email asking for a credit note. Ordinary code checks every quote and number before the owner sees a claim, so the agent
 cannot accuse a supplier without proof. Future AGI traces every step, including each blocked claim.
 
-**Public GitHub repository:** add the link. It needs the README and setup steps, which are included.
+**Public GitHub repository:** https://github.com/farahelzein/recoup
 
 ## Optional fields
 
