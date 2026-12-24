@@ -1,16 +1,33 @@
 # Submission text
 
-**Project:** Recoup
+The Spaces form (dashboard, Future AGI Hacks, Project submission) closes on 7 January 2027, 11:59 PM IST. You can edit it until then.
 
-**One line:** An agent that checks supplier invoices, and cannot accuse a supplier without proof.
+## Required fields
 
-**Track:** 01, Real business problems
+**Track:** 1. Real business problems
+
+**Project name:** Recoup
+
+**Problem description:** Small businesses pay supplier invoices that are wrong, because checking one means comparing it with a
+contract, amendments, purchase orders, delivery notes and past invoices. Nobody has time, so old prices, short deliveries,
+unagreed fees and double billing go through. Recoup is for the owner or bookkeeper who pays those invoices. Its agent reads the
+paperwork, checks every line, and shows the exact rows that prove each overcharge. The owner approves each finding, and Recoup
+drafts the email asking for a credit note. Ordinary code checks every quote and number before the owner sees a claim, so the agent
+cannot accuse a supplier without proof. Future AGI traces every step, including each blocked claim.
+
+**Public GitHub repository:** add the link. It needs the README and setup steps, which are included.
+
+## Optional fields
+
+**Demo video, up to 3 minutes:** follow docs/DEMO.md. It is optional, but judges score whether the demo works live, so record it.
+
+**Live link:** leave this empty. Recoup runs on the owner's computer and has no login, so do not put it on the open internet.
+
+**Slides:** not needed.
+
+## Longer text, for the video description or judges' questions
 
 **Stack:** Python, Claude Opus 5.6, FastAPI, SQLite, Future AGI (traceAI tracing and hosted evals)
-
-**The problem.** Small businesses pay supplier invoices that are wrong, because checking one means comparing it with a contract,
-amendments, purchase orders, delivery notes and past invoices. Nobody has time, so old prices, short deliveries, invented fees and
-double billing go through.
 
 **What it does.** Recoup reads the paperwork, checks every line, and sorts the invoice into three amounts: safe to pay,
 overcharged, and waiting for your answer. Every finding links to the exact rows that prove it. The owner approves each one, and
@@ -30,11 +47,9 @@ apply only to fees, and the case is a permanent test.
 **Agent design.** Planning that must add up to the invoice, nine tools, rejection and retry, an adversarial reviewer, memory with
 limits, and human approval before anything leaves.
 
----
+## Before you submit
 
-Fill in before submitting:
-
-- Repository link
-- Video link
-- Results of `python -m evals.run_evals --compare`
-- Future AGI screenshots (listed in docs/DEMO.md)
+- [ ] Run Recoup with Future AGI keys set, and check that the trace appears. Every project must use Future AGI.
+- [ ] Add the results of `python -m evals.run_evals --compare` to docs/EVALS.md
+- [ ] Add the Future AGI screenshots listed in docs/DEMO.md
+- [ ] Check that the repository is public and has no `.env` file in it

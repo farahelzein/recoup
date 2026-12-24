@@ -42,8 +42,17 @@ python -m recoup                 # then open http://127.0.0.1:8000
 
 Press **Check this invoice**. The sample supplier has seven invoice lines, with five real problems and two traps.
 
-To see traces in Future AGI, add `FI_API_KEY` and `FI_SECRET_KEY` to `.env`. Every run also writes the same spans to
-`workspace/runs/<id>/trace.jsonl`.
+### Future AGI
+
+Recoup uses Future AGI to observe and evaluate the agent. Create an account at [app.futureagi.com](https://app.futureagi.com) and
+put `FI_API_KEY` and `FI_SECRET_KEY` in `.env`. Then:
+
+- each audit appears as one trace, with every model call, tool call and blocked claim
+- each email is scored by the hosted `groundedness` and `detect_hallucination` evals
+
+Without keys the app still runs, and writes the same trace to `workspace/runs/<id>/trace.jsonl`.
+
+### Your own paperwork
 
 To check your own paperwork, make a folder in `workspace/suppliers/` for the supplier. Name each file `kind__REFERENCE.txt` or
 `.pdf`, for example `invoice__INV-2041.pdf`. The kinds are `invoice`, `contract`, `amendment`, `purchase_order`,
