@@ -1,0 +1,49 @@
+{
+ "false_claims": 30820,
+ "blocked": 30820,
+ "by_mistake": {
+  "wrong accusation from real rows": {
+   "tried": 24128,
+   "blocked": 24128
+  },
+  "misreported number": {
+   "tried": 175,
+   "blocked": 175
+  },
+  "invented quote": {
+   "tried": 175,
+   "blocked": 175
+  },
+  "cut-off number": {
+   "tried": 175,
+   "blocked": 175
+  },
+  "quote from the wrong document": {
+   "tried": 177,
+   "blocked": 177
+  },
+  "source that does not exist": {
+   "tried": 177,
+   "blocked": 177
+  },
+  "missing evidence": {
+   "tried": 177,
+   "blocked": 177
+  },
+  "clearing a line that is wrong": {
+   "tried": 5636,
+   "blocked": 5636
+  }
+ },
+ "by_rule": {
+  "number": 21644,
+  "arithmetic": 108,
+  "superseded": 44,
+  "evidence": 1316,
+  "claim": 2320,
+  "quote": 358,
+  "source": 5012,
+  "credited": 2,
+  "ruling": 16
+ }
+}
