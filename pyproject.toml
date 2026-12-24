@@ -13,6 +13,7 @@ dependencies = [
   "python-dotenv>=1.0",
   "fi-instrumentation-otel>=1.5",
   "ai-evaluation>=1.1",
+  "litellm<1.80.5",  # later ones need openai 2, which ai-evaluation rules out, and pip tries builds that need Rust on Windows
 ]
 
 [project.optional-dependencies]
