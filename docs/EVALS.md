@@ -36,28 +36,35 @@ Fee claims now apply only to fees, and an item that was ordered or delivered can
 `python -m evals.run_evals` runs the real agent on the same 18 invoices, 39 lines in all. Half of the invoices are traps: a
 legitimate price rise, a split delivery, a repeat order, a credit note already issued. Run on 25 December 2026:
 
-| Model | Proof gate | Lines right | Wrongly claimed | Missed | Rejected by the gate | Cost |
+| Model | Runs of each invoice | Proof gate | Invoices fully right | Wrongly claimed | Missed | Cost |
 | --- | --- | --- | --- | --- | --- | --- |
-| Claude Opus 5.6, first run | on | 39 of 39 | 0.00 | 0.00 | 0 | $1.24 |
-| Claude Opus 5.6, second run | on | 39 of 39 | 0.00 | 0.00 | 0 | $1.21 |
-| Claude Haiku 5.5 | on | 39 of 39 | 0.00 | 0.00 | 4 | $0.04 |
-| Claude Haiku 5.5 | off | 37 of 39 | 52.00 * | 0.00 | | $0.03 |
+| Claude Opus 5.6 | 2 | on | 36 of 36 | 0.00 | 0.00 | $2.45 |
+| Claude Haiku 5.5 | 5 | on | 89 of 90 | 0.00 | 44.20 | $0.18 |
+| Claude Haiku 5.5 | 5 | off | 85 of 90 | 156.00 | 0.00 | $0.14 |
 
-Opus made no mistake for the gate to catch, so those runs show accuracy and say nothing about the gate. Haiku, a model about 40
-times cheaper, did make one. The supplier had already refunded 52.00 on a credit note, and Haiku claimed it again. With the gate on,
-that claim came back with "A credit note already covers this in full", and Haiku cleared the line. With the gate off, the same
-claim would have reached the owner.
+With the gate off, the agent keeps its tools and prompts, and the supplier's reviewer is off too.
 
-\* The script printed 156.00. The other 104.00 was one correct claim that Haiku submitted three times, because our gate-off mode
-answered "not verified" and it kept trying. That was a flaw in the comparison, so we do not count it. The mode now gives the same
-answer to every claim. One run of each is a small sample.
+**What the gate stopped.** All five wrong answers came from one invoice, where the supplier had already refunded 52.00 on a credit
+note. Haiku, a model about 40 times cheaper than Opus, disputed that line in all five runs, three times for 52.00 and twice for
+0.00. With the gate on it tried the same thing in all five runs, was told "A credit note already covers this in full", and cleared
+the line. So the gate reliably stopped this mistake. Haiku got the other 17 invoices right without it, and Opus made no mistake for
+the gate to stop.
+
+**What the gate got wrong.** In one of five runs of `two_problems_one_line`, Haiku proved the short delivery but never submitted the
+high price on the same line. The gate warned it once, then let the audit finish, and 44.20 was dropped without the owner hearing of
+it. The warning now gives the exact amount, and if the agent still ignores it, the owner is asked. That fix came after these runs and
+is covered by tests.
+
+An earlier single run of Haiku gave 39 of 39 lines right with the gate and 37 of 39 without. We do not use its total for wrong
+claims, because the gate-off mode then answered "not verified", which made Haiku submit one correct claim three times.
 
 The invoices are ours, short, and cleanly laid out. Real paperwork is messier.
 
 ## 3. The email, scored by Future AGI
 
 Each finished email is scored by Future AGI's hosted `groundedness` and `detect_hallucination` evals against the evidence it was
-written from. Both Opus runs scored 1.0 on both evals for all 10 emails. Haiku scored 1.0 on 9 of 10.
+written from. All 20 Opus emails scored 1.0 on both evals. In the first Haiku run one of 10 scored 0.0, described below. After the
+fix, all 50 scored 1.0 on the first draft.
 
 ### What the traces and scores made us fix
 
@@ -69,7 +76,7 @@ kept as tests.
 **The email check missed a real mistake.** Haiku wrote "invoice INV-2041, which totals 52.00". The number is in the evidence, so our
 code passed it, but 52.00 is the overcharge and not the invoice total. Future AGI scored that email 0.0 on both evals and said why.
 A low score now sends the draft back with the judge's reason, and the evidence calls that number `credit_requested`, not `total`.
-This was added after the runs above, so it is covered by a test but not yet by a live run.
+No live draft has scored low since, so the rewrite itself has only been tested with a stand-in judge.
 
 ### Why the hosted evals
 

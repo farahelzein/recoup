@@ -40,7 +40,9 @@ need a real quote too. Saying a line is fine needs the same proof as saying it i
 Recoup asks the owner. The email is checked the same way, so it cannot contain a number that is not in an approved finding. We
 attacked the checker with 30,820 false claims and it blocked them all.
 
-**Results.** On 18 test invoices, half of them traps, the agent got 39 of 39 lines right, in two runs out of two.
+**Results.** On 18 test invoices, half of them traps, the agent got every line right in two runs out of two. We then ran a model 40
+times cheaper on them, five times each. With the proof gate it accused nobody wrongly in 90 audits. Without it, it claimed the same
+refund twice whenever it met that trap: 5 wrong disputes, 156.00 in all.
 
 **What Future AGI made us fix.** Its traces showed our email check throwing out 6 of 10 good drafts over true sentences, so the code
 now works out those numbers itself. Its evals then caught a mistake our own check had passed: a draft that called the 52.00

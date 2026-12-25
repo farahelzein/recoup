@@ -163,6 +163,44 @@ def test_second_problem_on_a_line_is_not_waved_through():
     rejected("coverage", gate.finish)
 
 
+@pytest.mark.parametrize("submitted, other, amount", [(0, "short_delivery", "79.20"), (1, "price_above_agreed", "44.20")])
+def test_a_proven_second_problem_reaches_the_owner_even_if_the_agent_ignores_it(submitted, other, amount):
+    """In one of five live Haiku runs the agent ignored this warning, and 44.20 was dropped without a word."""
+    c = case("two_problems_one_line")
+    gate = ready(c)
+    submit(gate, 1, c.proof[1][submitted])
+    submit(gate, 2, c.proof[2][0])
+    with pytest.raises(Rejected) as e:
+        gate.finish()
+    assert other in str(e.value) and f"adds {amount}" in str(e.value)
+    gate.finish()
+    asked = [v for v in gate.verdicts if v.kind == "ask"]
+    assert [str(v.amount) for v in asked] == [amount] and gate.totals()["dispute"] + gate.totals()["ask"] == Decimal("131.20")
+
+
+def test_a_single_problem_is_not_nudged():
+    for name in ("price_over_contract", "price_rise_too_early", "short_delivery", "line_math", "missed_discount"):
+        c = case(name)
+        gate = ready(c)
+        for n in c.proof:
+            submit(gate, n, c.proof[n][0])
+        gate.finish()
+        assert not [v for v in gate.verdicts if v.kind == "ask"]
+
+
+def test_the_owner_can_be_asked_about_the_rest_of_a_disputed_line():
+    c = case("two_problems_one_line")
+    gate = ready(c)
+    submit(gate, 1, c.proof[1][0])
+    v = gate.ask(1, "Did all 40 arrive?")
+    gate.accept(v)
+    assert v.amount == Decimal("580.00") - Decimal("52.00")
+    rejected("conflict", gate.ask, 1, "Again?")
+    submit(gate, 2, c.proof[2][0])
+    gate.finish()
+    assert gate.totals()["pay"] == Decimal(c.docs["invoice__INV-2041"].split("Subtotal")[1].split()[0]) - Decimal("580.00")
+
+
 def test_order_of_two_claims_does_not_change_the_total():
     c = case("two_problems_one_line")
     totals = []

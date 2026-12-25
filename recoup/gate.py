@@ -322,10 +322,11 @@ class Gate:
         return Verdict(line.line_no, "clear", "", Decimal(0), f"owner accepted up to {rule['limit']}: {rule['reason']}", facts)
 
     def ask(self, line_no: int, question: str) -> Verdict:
-        self._line(line_no)
-        if any(v.line_no == line_no for v in self.verdicts):
+        """The owner is asked about whatever part of the line is not disputed already."""
+        line, mine = self._line(line_no), [v for v in self.verdicts if v.line_no == line_no]
+        if any(v.kind != "dispute" for v in mine):
             raise Rejected("conflict", f"Line {line_no} already has a verdict.")
-        return Verdict(line_no, "ask", amount=self.plan.lines[line_no].total, note=question)
+        return Verdict(line_no, "ask", amount=line.total - sum((v.amount for v in mine), Decimal(0)), note=question)
 
     def missing(self) -> list[int]:
         if not self.plan:
@@ -340,6 +341,8 @@ class Gate:
         for line in self.plan.lines.values():
             mine = [v for v in self.verdicts if v.line_no == line.line_no and v.kind == "dispute"]
             claims = {v.claim for v in mine}
+            if any(v.kind == "ask" for v in self.verdicts if v.line_no == line.line_no):
+                continue
             if line.is_fee or not claims & {"price_above_agreed", "short_delivery", "missed_volume_discount", "math_error"}:
                 continue
             inv = self.lib.get(self.plan.invoice_id)
@@ -350,20 +353,36 @@ class Gate:
                 self.verdicts.append(Verdict(line.line_no, "ask", amount=rest,
                                              note=f"No delivery note shows that {line.item} arrived. Did it?"))
                 continue
-            got = sum((delivered(d, r) or Decimal(0) for d, r in notes), Decimal(0))
-            if "short_delivery" not in claims and got not in [Decimal(n) for n in numbers(line.quote)] \
-                    and line.line_no not in self._nudged:
+            if left := self._left_over(line, mine, notes):
+                if line.line_no not in self._nudged:
+                    self._nudged.add(line.line_no)
+                    raise Rejected("coverage", f"Line {line.line_no} is also {left.claim}, by {left.facts[-1].doc_id}. Submit it. "
+                                               f"What is already disputed is taken into account, so it adds {left.amount} = "
+                                               f"{left.working}.")
+                self.verdicts.append(Verdict(line.line_no, "ask", amount=left.amount,
+                                             note=f"{CLAIMS[left.claim][0]}? {left.facts[-1].doc_id} suggests another {left.amount}: "
+                                                  f"{left.working}. Should it be claimed too?"))
+            elif "short_delivery" not in claims and line.line_no not in self._nudged and any(delivered(d, r) is None for d, r in notes):
                 self._nudged.add(line.line_no)
-                raise Rejected("coverage", f"Line {line.line_no}: the delivery notes seem to show {got} of {line.item}. Check whether "
-                                           "it is also a short_delivery, then finish.")
-            if claims == {"short_delivery"} and (line.line_no, "p") not in self._nudged:
-                self._nudged.add((line.line_no, "p"))
-                billed = next(x.number for x in mine[0].facts if x.role == "billed_price")
-                lower = [d.id for d in self.lib.of_kind(*TERMS) for r in d.rows_with(line.item)
-                         if any(m < billed for m in money(r))]
-                if lower:
-                    raise Rejected("coverage", f"Line {line.line_no}: {', '.join(lower)} shows a price below {billed}. Check "
-                                               "whether it is also price_above_agreed, then finish.")
+                raise Rejected("coverage", f"Line {line.line_no}: a delivery note lists {line.item} without a clear quantity. Check "
+                                           "whether it is also a short_delivery, then finish.")
+
+    def _left_over(self, line: Line, mine: list[Verdict], notes) -> Verdict | None:
+        """A second problem on a disputed line that the paperwork proves and the agent has not submitted."""
+        claims, base = {v.claim for v in mine}, [x for x in mine[0].facts if x.role in GOODS]
+        tries = []
+        if "short_delivery" not in claims:
+            tries.append(("short_delivery", [Fact("received_qty", d.id, r, str(delivered(d, r))) for d, r in notes
+                                             if delivered(d, r) is not None]))
+        if "price_above_agreed" not in claims:
+            tries += [("price_above_agreed", [Fact("agreed_price", d.id, r, str(m))])
+                      for d in self.lib.of_kind(*TERMS) for r in d.rows_with(line.item) for m in money(r)]
+        for claim, facts in tries:
+            try:
+                return self.dispute(line.line_no, claim, base + facts)
+            except Rejected:
+                continue
+        return None
 
     def totals(self) -> dict[str, Decimal]:
         """Three buckets that always add up to the invoice subtotal."""
