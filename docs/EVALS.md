@@ -36,7 +36,7 @@ Fee claims now apply only to fees, and an item that was ordered or delivered can
 `python -m evals.run_evals` runs the real agent on the same 18 invoices, 39 lines in all. Half of the invoices are traps: a
 legitimate price rise, a split delivery, a repeat order, a credit note already issued. Run on 25 December 2026:
 
-| Model | Proof gate | Lines right | Wrongly claimed | Missed | Claims blocked | Cost |
+| Model | Proof gate | Lines right | Wrongly claimed | Missed | Rejected by the gate | Cost |
 | --- | --- | --- | --- | --- | --- | --- |
 | Claude Opus 5.6, first run | on | 39 of 39 | 0.00 | 0.00 | 0 | $1.24 |
 | Claude Opus 5.6, second run | on | 39 of 39 | 0.00 | 0.00 | 0 | $1.21 |
@@ -69,6 +69,7 @@ kept as tests.
 **The email check missed a real mistake.** Haiku wrote "invoice INV-2041, which totals 52.00". The number is in the evidence, so our
 code passed it, but 52.00 is the overcharge and not the invoice total. Future AGI scored that email 0.0 on both evals and said why.
 A low score now sends the draft back with the judge's reason, and the evidence calls that number `credit_requested`, not `total`.
+This was added after the runs above, so it is covered by a test but not yet by a live run.
 
 ### Why the hosted evals
 
