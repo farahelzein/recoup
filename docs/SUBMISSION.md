@@ -13,7 +13,8 @@ contract, amendments, purchase orders, delivery notes and past invoices. Nobody 
 unagreed fees and double billing go through. Recoup is for the owner or bookkeeper who pays those invoices. Its agent reads the
 paperwork, checks every line, and shows the exact rows that prove each overcharge. The owner approves each finding, and Recoup
 drafts the email asking for a credit note. Ordinary code checks every quote and number before the owner sees a claim, so the agent
-cannot accuse a supplier without proof. Future AGI traces every step, including each blocked claim.
+cannot accuse a supplier without proof. Future AGI traces every step, including each blocked claim. On our 18 test
+invoices, half of them traps, the agent got every line right in two runs out of two.
 
 **Public GitHub repository:** https://github.com/farahelzein/recoup
 
