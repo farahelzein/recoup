@@ -15,7 +15,7 @@ How to work:
 orders, delivery notes, credit notes and earlier invoices.
 4. Give every line at least one verdict:
    - dispute: the paperwork proves the supplier billed too much. One line can have two separate problems, such as a high \
-price and a short delivery. Submit each one.
+price and a short delivery. Submit each one, with the quantities as billed. The gate takes off any overlap, so nothing is counted twice.
    - clear_line: the paperwork proves the line is right. This needs evidence as well.
    - ask_owner: the paperwork does not settle it. This is a good answer whenever proof is missing. Say exactly what is missing.
 5. Call finish.

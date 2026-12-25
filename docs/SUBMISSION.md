@@ -41,13 +41,15 @@ Recoup asks the owner. The email is checked the same way, so it cannot contain a
 attacked the checker with 30,820 false claims and it blocked them all.
 
 **Results.** On 18 test invoices, half of them traps, the agent got every line right in two runs out of two. We then ran a model 40
-times cheaper on them, five times each. With the proof gate it accused nobody wrongly in 90 audits. Without it, it claimed the same
-refund twice whenever it met that trap: 5 wrong disputes, 156.00 in all.
+times cheaper on them, five times each. With the proof gate it accused nobody wrongly in 90 audits. Without it, it wrongly
+disputed an overcharge the supplier had already refunded in all five tries, for 156.00 in total. The gate did miss one real
+overcharge of 44.20 in those 90 audits, which led to the fix below.
 
 **What Future AGI made us fix.** Its traces showed our email check throwing out 6 of 10 good drafts over true sentences, so the code
 now works out those numbers itself. Its evals then caught a mistake our own check had passed: a draft that called the 52.00
-overcharge the invoice's total. A low score now sends the draft back with the reason. Our own attack on the claim checker found a
-third problem, 39 false claims with one cause, which is fixed and kept as a test.
+overcharge the invoice's total. A low score now sends the draft back with the reason. A trace also showed the proof gate refusing a
+good question about a real 44.20 overcharge, which then went missing. The owner now always hears about it. Separately, our own attack
+on the claim checker let 39 false claims through with one cause, which is fixed and kept as a test.
 
 **Agent design.** Planning that must add up to the invoice, nine tools, rejection and retry, an adversarial reviewer, memory with
 limits, and human approval before anything leaves.
@@ -56,5 +58,5 @@ limits, and human approval before anything leaves.
 
 - [x] Run Recoup with Future AGI keys set, and check that the trace appears. Every project must use Future AGI.
 - [x] Add the results of `python -m evals.run_evals` to docs/EVALS.md
-- [ ] Add the Future AGI screenshots listed in docs/DEMO.md
-- [ ] Check that the repository is public and has no `.env` file in it
+- [x] Add the Future AGI screenshots listed in docs/DEMO.md
+- [x] Check that the repository is public and has no `.env` file in it

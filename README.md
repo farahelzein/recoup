@@ -50,6 +50,8 @@ put `FI_API_KEY` and `FI_SECRET_KEY` in `.env`. Then:
 - each audit appears as one trace, with every model call, tool call and blocked claim
 - each email is scored by the hosted `groundedness` and `detect_hallucination` evals, and a low score sends the draft back
 
+![A claim blocked by the proof gate, in Future AGI](docs/images/2-blocked-claim.png)
+
 Without keys the app still runs, and writes the same trace to `workspace/runs/<id>/trace.jsonl`.
 
 ### Your own paperwork
