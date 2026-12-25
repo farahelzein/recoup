@@ -40,16 +40,19 @@ need a real quote too. Saying a line is fine needs the same proof as saying it i
 Recoup asks the owner. The email is checked the same way, so it cannot contain a number that is not in an approved finding. We
 attacked the checker with 30,820 false claims and it blocked them all.
 
-**What an eval made us fix.** The first attack let 39 false claims through. All had one cause: the checker accepted a fee claim on
-an ordinary goods line, so a unit price could pass as a fee limit and "prove" a 514.80 overcharge on a correct line. Fee claims now
-apply only to fees, and the case is a permanent test.
+**Results.** On 18 test invoices, half of them traps, the agent got 39 of 39 lines right, in two runs out of two.
+
+**What Future AGI made us fix.** Its traces showed our email check throwing out 6 of 10 good drafts over true sentences, so the code
+now works out those numbers itself. Its evals then caught a mistake our own check had passed: a draft that called the 52.00
+overcharge the invoice's total. A low score now sends the draft back with the reason. Our own attack on the claim checker found a
+third problem, 39 false claims with one cause, which is fixed and kept as a test.
 
 **Agent design.** Planning that must add up to the invoice, nine tools, rejection and retry, an adversarial reviewer, memory with
 limits, and human approval before anything leaves.
 
 ## Before you submit
 
-- [ ] Run Recoup with Future AGI keys set, and check that the trace appears. Every project must use Future AGI.
-- [ ] Add the results of `python -m evals.run_evals --compare` to docs/EVALS.md
+- [x] Run Recoup with Future AGI keys set, and check that the trace appears. Every project must use Future AGI.
+- [x] Add the results of `python -m evals.run_evals` to docs/EVALS.md
 - [ ] Add the Future AGI screenshots listed in docs/DEMO.md
 - [ ] Check that the repository is public and has no `.env` file in it

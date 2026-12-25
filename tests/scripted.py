@@ -52,6 +52,7 @@ class Scripted:
 
     def __call__(self, name, system, messages, tools=None, schema=None):
         self.calls += 1
+        self.seen = messages
         if system == REVIEWER:
             said = self.reviews.pop(0) if self.reviews else {"verdict": "uphold", "doc_id": "", "quote": "",
                                                              "reason": "Nothing in the paperwork justifies the charge."}

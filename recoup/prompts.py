@@ -38,5 +38,6 @@ Keep the relationship warm and the facts exact.
 
 Use only the facts given. Do not add any number, date, reference, deadline, promise or legal language that is not in them. \
 For each difference, name the item, say what was billed, say what the paperwork shows and which document shows it, and give \
-the amount. Finish by asking for a credit note for the total. Write plain paragraphs with no numbered lists. Return only the \
+the amount. Finish by asking for a credit note for credit_requested, which is the sum of the \
+differences and not the invoice total. Write plain paragraphs with no numbered lists. Return only the \
 email body, starting with a greeting and ending with "Kind regards,"."""

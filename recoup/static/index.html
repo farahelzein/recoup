@@ -224,8 +224,8 @@ function offer(){
 }
 function compose(d){
   const to=el("input",{value:d.to,type:"email"}),subject=el("input",{value:d.subject}),body=el("textarea",{value:d.body}),out=el("p",{role:"status"});
-  const notes=[d.source==="template"?"The written draft failed the fact check twice, so this is the plain version.":"Every number and reference in this draft was found in the evidence."];
-  if(d.rejected.length&&d.source!=="template")notes.push(`An earlier draft was thrown out for ${d.rejected[0].join(", ")}.`);
+  const notes=[d.source==="template"?"The written drafts failed their checks, so this is the plain version.":"Every number and reference in this draft was found in the evidence."];
+  if(d.rejected.length&&d.source!=="template")notes.push(`An earlier draft was thrown out: ${d.rejected[0].join("; ")}`);
   for(const [k,s] of Object.entries(d.scores||{}))notes.push(`Future AGI ${k.replace("_"," ")}: ${s.error?"no score":s.score}.`);
   const send=el("button",{className:"main",textContent:"Send"});
   send.onclick=attempt(async()=>{const r=await api(`/api/runs/${run.id}/send`,"POST",{to:to.value,subject:subject.value,body:body.value});out.textContent=r.text;if(r.sent)send.disabled=true});

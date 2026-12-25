@@ -232,10 +232,7 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
             raise HTTPException(400, "You have not approved any finding, so there is nothing to send.")
         tracing = Tracing(runs_dir / run.id)
         try:
-            out = letters.draft(run.library, run.invoice_id, approved, make_model(tracing), tracing)
-            with tracing.span("score_letter", "EVALUATOR", input=out["body"]) as span:
-                out["scores"] = score_letter(out["body"], out["sheet"])
-                span.output(out["scores"])
+            out = letters.draft(run.library, run.invoice_id, approved, make_model(tracing), tracing, score_letter)
         finally:
             tracing.close()
         return {**out, "to": letters.contact(run.library), "subject": f"Invoice {run.invoice_id}: request for a credit note"}

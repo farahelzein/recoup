@@ -102,7 +102,7 @@ def test_letter_with_an_invented_number_is_rewritten(tmp_path):
     good = "Hello, INV-2041 bills CP-A480 at 14.50. Agreement SA-2026 says 13.20. Please credit 52.00. Kind regards,"
     out = letters.draft(a.library, c.invoice, found, Scripted(c, letters=[bad, good]), Tracing(tmp_path))
     assert out["source"] == "model" and out["body"] == good and out["rejected"] == [["the number 14"]]
-    out = letters.draft(a.library, c.invoice, found, Scripted(c, letters=[bad, bad]), Tracing(tmp_path))
+    out = letters.draft(a.library, c.invoice, found, Scripted(c, letters=[bad, bad, bad]), Tracing(tmp_path))
     assert out["source"] == "template" and not letters.problems(out["body"], out["sheet"])
 
 
@@ -120,3 +120,32 @@ def test_true_sentences_from_the_first_live_run_are_not_blocked(name, sentence, 
     assert letters.problems(sentence, sheet) == []
     wrong = sentence.replace("1.30", "1.40").replace(" 6 boxes", " 7 boxes").replace("528.00", "582.10")
     assert wrong != sentence and letters.problems(wrong, sheet)
+
+
+def test_a_real_number_used_wrongly_is_caught_by_the_judge(tmp_path):
+    """From a live run: Haiku called the 52.00 overcharge the invoice's total. The number is in the evidence, so code passes it."""
+    c = case("price_over_contract")
+    a, _, _ = audit(c, tmp_path)
+    found = [v for v in a.result()["verdicts"] if v["kind"] == "dispute"]
+    wrong = "Thank you for invoice INV-2041, which totals 52.00. Please send a credit note for 52.00. Kind regards,"
+    good = "On invoice INV-2041 the difference is 52.00. Please send a credit note for 52.00. Kind regards,"
+
+    def judge(body, sheet):
+        ok = "which totals" not in body
+        return {"groundedness": {"score": 1.0 if ok else 0.0, "reason": "ok" if ok else "52.00 is not the invoice total"}}
+
+    out = letters.draft(a.library, c.invoice, found, Scripted(c, letters=[wrong, good]), Tracing(tmp_path), judge)
+    assert letters.problems(wrong, out["sheet"]) == []
+    assert out["body"] == good and out["rejected"] == [["groundedness: 52.00 is not the invoice total"]]
+    out = letters.draft(a.library, c.invoice, found, Scripted(c, letters=[wrong]), Tracing(tmp_path),
+                        lambda *_: {"groundedness": {"error": "timeout"}})
+    assert out["body"] == wrong  # a scoring outage does not block the owner
+
+
+def test_without_the_gate_the_agent_is_not_told_which_claims_failed(tmp_path):
+    c = case("trap_amended_price")
+    wrong = false_accusation(c)
+    a, _, model = audit(c, tmp_path, enforce=False, first=[wrong, wrong])
+    assert disputed(a.result()) == {(1, "price_above_agreed"): "52.00"}
+    assert len([v for v in a.result()["verdicts"] if v["kind"] == "dispute"]) == 1
+    assert "not verified" not in str(model.seen)

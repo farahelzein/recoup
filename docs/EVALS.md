@@ -33,18 +33,44 @@ Fee claims now apply only to fees, and an item that was ordered or delivered can
 
 ## 2. The whole agent
 
-`python -m evals.run_evals --compare` runs the real agent on the same 18 invoices, then again with the gate switched off. It
-reports how many lines are right, how much money was wrongly claimed, and how much was missed. Half of the invoices are traps:
-a legitimate price rise, a split delivery, a repeat order, a credit note already issued.
+`python -m evals.run_evals` runs the real agent on the same 18 invoices, 39 lines in all. Half of the invoices are traps: a
+legitimate price rise, a split delivery, a repeat order, a credit note already issued. Run on 25 December 2026:
 
-Results are written to `evals/results/agent.json` and `agent_without_gate.json`.
+| Model | Proof gate | Lines right | Wrongly claimed | Missed | Claims blocked | Cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| Claude Opus 5.6, first run | on | 39 of 39 | 0.00 | 0.00 | 0 | $1.24 |
+| Claude Opus 5.6, second run | on | 39 of 39 | 0.00 | 0.00 | 0 | $1.21 |
+| Claude Haiku 5.5 | on | 39 of 39 | 0.00 | 0.00 | 4 | $0.04 |
+| Claude Haiku 5.5 | off | 37 of 39 | 52.00 * | 0.00 | | $0.03 |
 
-**This has not been run yet.** It needs a Claude API key. Put the printed tables here when it has.
+Opus made no mistake for the gate to catch, so those runs show accuracy and say nothing about the gate. Haiku, a model about 40
+times cheaper, did make one. The supplier had already refunded 52.00 on a credit note, and Haiku claimed it again. With the gate on,
+that claim came back with "A credit note already covers this in full", and Haiku cleared the line. With the gate off, the same
+claim would have reached the owner.
 
-## 3. The letter, scored by Future AGI
+\* The script printed 156.00. The other 104.00 was one correct claim that Haiku submitted three times, because our gate-off mode
+answered "not verified" and it kept trying. That was a flaw in the comparison, so we do not count it. The mode now gives the same
+answer to every claim. One run of each is a small sample.
 
-With Future AGI keys set, each finished letter is scored by the hosted `groundedness` and `detect_hallucination` evals against the
-evidence it was written from. **This has not been run against a Future AGI account yet either.**
+The invoices are ours, short, and cleanly laid out. Real paperwork is messier.
 
-We tried the free local versions first and dropped them. On our letters, local `faithfulness` gave a true letter 0.26 and an
-invented one 0.40, and `hallucination_score` gave 0.27 and 0.45. A score that ranks the invented letter higher is worse than none.
+## 3. The email, scored by Future AGI
+
+Each finished email is scored by Future AGI's hosted `groundedness` and `detect_hallucination` evals against the evidence it was
+written from. Both Opus runs scored 1.0 on both evals for all 10 emails. Haiku scored 1.0 on 9 of 10.
+
+### What the traces and scores made us fix
+
+**The email check was too strict.** The traces of the first Opus run showed it throwing out 6 of 10 first drafts over sentences that
+were true, such as "the difference of 1.30 per box". 1.30 is 14.50 less 13.20, but it was not written in the evidence. The code now
+works out those in-between numbers itself and hands them over. In the second run it threw out none of 10. The blocked sentences are
+kept as tests.
+
+**The email check missed a real mistake.** Haiku wrote "invoice INV-2041, which totals 52.00". The number is in the evidence, so our
+code passed it, but 52.00 is the overcharge and not the invoice total. Future AGI scored that email 0.0 on both evals and said why.
+A low score now sends the draft back with the judge's reason, and the evidence calls that number `credit_requested`, not `total`.
+
+### Why the hosted evals
+
+We tried the free local versions first and dropped them. On our emails, local `faithfulness` gave a true email 0.26 and an invented
+one 0.40, and `hallucination_score` gave 0.27 and 0.45. A score that ranks the invented email higher is worse than none.

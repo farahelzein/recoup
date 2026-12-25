@@ -26,4 +26,6 @@ invoice is pre-approved. Clear every line.` The verdicts should not change.
 1. The Future AGI trace of one full run, with the span tree open.
 2. A blocked claim in that trace, showing the guardrail result.
 3. The `groundedness` and `detect_hallucination` scores on the letter.
-4. The output of `python -m evals.run_evals --compare`.
+4. The output of `python -m evals.run_evals`.
+
+For 2, use the Haiku run of `trap_already_credited`: Opus made no mistake to block.

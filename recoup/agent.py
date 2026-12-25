@@ -206,10 +206,14 @@ class Audit:
             if self.enforce or said is None:
                 raise
             v = Verdict(a.line_no, "dispute", a.claim, said, "not verified", facts)
-        if self.enforce:
-            if said is not None and said != v.amount:
-                self.stats["amount_corrected"] += 1
-            self._review(v)
+        if not self.enforce:  # answer the same way whether or not the claim was right, and count a repeated claim once
+            self.gate.verdicts[:] = [x for x in self.gate.verdicts if (x.line_no, x.claim) != (v.line_no, v.claim)]
+            self.gate.accept(v)
+            self._emit_verdict(v)
+            return f"Recorded. Overcharge on line {v.line_no}: {v.amount}."
+        if said is not None and said != v.amount:
+            self.stats["amount_corrected"] += 1
+        self._review(v)
         self.gate.accept(v)
         self._emit_verdict(v)
         return f"Accepted. Overcharge on line {v.line_no}: {v.amount} = {v.working}."
@@ -224,7 +228,7 @@ class Audit:
             v = Verdict(a.line_no, "clear", working="not verified", facts=facts)
         self.gate.accept(v)
         self._emit_verdict(v)
-        return f"Accepted. Line {v.line_no} is clear: {v.working}."
+        return f"Accepted. Line {v.line_no} is clear: {v.working}." if self.enforce else f"Recorded. Line {v.line_no} is clear."
 
     def _ask_owner(self, a: AskOwner) -> str:
         v = self.gate.ask(a.line_no, a.question)

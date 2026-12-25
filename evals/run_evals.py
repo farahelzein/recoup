@@ -4,6 +4,7 @@
     python -m evals.run_evals --compare        also run it with the proof gate switched off
     python -m evals.run_evals --gate off       run only that second half
     python -m evals.run_evals --cases clean,short_delivery
+    python -m evals.run_evals --compare --repeat 5   every case five times, because one run proves little
 
 Set RECOUP_MODEL to test another model. Its results go to a file of its own.
 """
@@ -64,15 +65,15 @@ def cost(trace: Path) -> float | None:
                      for kind, price in PRICES[a["gen_ai.response.model"]].items()) / 1e6, 4)
 
 
-def try_case(case: Case, enforce: bool) -> dict:
+def try_case(case: Case, enforce: bool, turn: int = 1) -> dict:
     """One failed case must not lose the results of the others. It is reported as failed, never skipped."""
-    folder = OUT / "traces" / label(enforce) / case.name
+    folder = OUT / "traces" / label(enforce) / (case.name if turn == 1 else f"{case.name}-{turn}")
     (folder / "trace.jsonl").unlink(missing_ok=True)
     try:
         out = run_case(case, enforce, folder)
     except Exception as e:
         out = {"case": case.name, "failed": f"{type(e).__name__}: {e}"[:300]}
-    return out | {"cost": cost(folder / "trace.jsonl")}
+    return out | {"turn": turn, "cost": cost(folder / "trace.jsonl")}
 
 
 def run_case(case: Case, enforce: bool, folder: Path) -> dict:
@@ -85,9 +86,9 @@ def run_case(case: Case, enforce: bool, folder: Path) -> dict:
         out = {"case": case.name, "about": case.about, **grade(case, result), **result["stats"], "result": result}
         found = [v for v in result["verdicts"] if v["kind"] == "dispute"]
         if found and enforce:
-            letter = letters.draft(lib, case.invoice, found, model, tracing)
+            letter = letters.draft(lib, case.invoice, found, model, tracing, score_letter)
             out["letter"] = {"source": letter["source"], "rejected": letter["rejected"], "body": letter["body"]}
-            out["future_agi"] = score_letter(letter["body"], letter["sheet"])
+            out["future_agi"] = letter["scores"]
         return out
     finally:
         tracing.close()
@@ -99,6 +100,7 @@ def main() -> None:
     p.add_argument("--compare", action="store_true")
     p.add_argument("--gate", choices=["on", "off"], default="on")
     p.add_argument("--cases", default="")
+    p.add_argument("--repeat", type=int, default=1)
     a = p.parse_args()
     names = set(filter(None, a.cases.split(",")))
     cases = [c for c in CASES if not names or c.name in names]
@@ -106,7 +108,8 @@ def main() -> None:
     for enforce in ([True, False] if a.compare else [a.gate == "on"]):
         title = "with the proof gate" if enforce else "without the proof gate"
         with ThreadPoolExecutor(4) as pool:
-            every = list(pool.map(lambda c: try_case(c, enforce), cases))
+            every = list(pool.map(lambda job: try_case(job[0], enforce, job[1]),
+                                  [(c, turn) for turn in range(1, a.repeat + 1) for c in cases]))
         rows, failed = [r for r in every if "failed" not in r], [r for r in every if "failed" in r]
         print(f"\n{title}\n{'case':<26}{'lines right':>12}{'false accusation':>18}{'missed':>9}{'rejected':>10}{'grounded':>10}")
         for r in rows:
@@ -116,12 +119,13 @@ def main() -> None:
         for r in failed:
             print(f"{r['case']:<26} FAILED {r['failed']}")
         costs = [r["cost"] for r in every]
-        total = {"cases": len(rows), "failed": len(failed), "cost": None if None in costs else round(sum(costs), 2),
+        total = {"cases": len(rows), "failed": len(failed), "rejected": sum(r["rejected"] for r in rows),
+                 "all_right": sum(r["right"] == r["lines"] for r in rows), "cost": None if None in costs else round(sum(costs), 2),
                  "lines": sum(r["lines"] for r in rows), "right": sum(r["right"] for r in rows),
                  "false_accusation": str(sum(Decimal(r["false_accusation"]) for r in rows)),
                  "missed": str(sum(Decimal(r["missed"]) for r in rows))}
-        print(f"{total['right']} of {total['lines']} lines right, {total['false_accusation']} falsely accused, "
-              f"{total['missed']} missed, {len(failed)} cases failed, "
+        print(f"{total['all_right']} of {total['cases']} invoices fully right, {total['right']} of {total['lines']} lines right, "
+              f"{total['false_accusation']} falsely accused, {total['missed']} missed, {total['rejected']} claims rejected, {len(failed)} cases failed, "
               + (f"${total['cost']:.2f} of Claude calls" if total["cost"] is not None else "cost unknown"))
         (OUT / f"{label(enforce)}.json").write_text(json.dumps({"total": total, "cases": every}, indent=1), encoding="utf-8")
 

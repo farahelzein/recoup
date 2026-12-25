@@ -48,7 +48,7 @@ Recoup uses Future AGI to observe and evaluate the agent. Create an account at [
 put `FI_API_KEY` and `FI_SECRET_KEY` in `.env`. Then:
 
 - each audit appears as one trace, with every model call, tool call and blocked claim
-- each email is scored by the hosted `groundedness` and `detect_hallucination` evals
+- each email is scored by the hosted `groundedness` and `detect_hallucination` evals, and a low score sends the draft back
 
 Without keys the app still runs, and writes the same trace to `workspace/runs/<id>/trace.jsonl`.
 
@@ -66,7 +66,8 @@ python -m evals.attack_gate             # 30,820 false claims against the proof 
 python -m evals.run_evals --compare     # the real agent on 18 invoices, with and without the gate. Calls Claude.
 ```
 
-[docs/EVALS.md](docs/EVALS.md) has the results, including what the evals made us fix.
+On those 18 invoices, half of them traps, Claude Opus 5.6 got 39 of 39 lines right in two runs out of two.
+[docs/EVALS.md](docs/EVALS.md) has every result, including what the evals and traces made us fix.
 
 ## How it works
 
@@ -81,7 +82,8 @@ flowchart LR
   R -- upheld --> O[Owner decides]
   G -- clear, or ask --> O
   O -- accept and remember --> M
-  O -- approve --> L[Letter writer] --> H{Letter gate} --> S[Owner sends]
+  O -- approve --> L[Letter writer] --> H{Letter gate} --> J{Future AGI evals} --> S[Owner sends]
+  J -- low score, with the reason --> L
 ```
 
 | File | What it does |

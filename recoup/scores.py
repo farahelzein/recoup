@@ -15,8 +15,8 @@ def score_letter(body: str, sheet: dict) -> dict:
         return {}
     from fi.evals import evaluate
 
-    context = [f"Invoice {sheet['invoice']} from {sheet['supplier']}. The differences add up to {sheet['total']}, and the "
-               "customer wants a credit note for that total."]
+    context = [f"Invoice {sheet['invoice']} from {sheet['supplier']}. The differences add up to {sheet['credit_requested']}, "
+               "and the customer wants a credit note for that amount."]
     for d in sheet["differences"]:
         said = " ".join(f"{e['document']} says: {e['says']}." for e in d["evidence"])
         extra = " ".join(f"The {k} is {v}." for k, v in d["worked_out"].items())

@@ -29,7 +29,7 @@ def worked_out(f: dict, alone: bool) -> dict:
 
 def fact_sheet(library: Library, invoice_id: str, findings: list[dict]) -> dict:
     total, lines = sum(Decimal(f["amount"]) for f in findings), [f["line_no"] for f in findings]
-    return {"supplier": library.supplier, "invoice": invoice_id, "total": str(total), "differences": [
+    return {"supplier": library.supplier, "invoice": invoice_id, "credit_requested": str(total), "differences": [
         {"item": f["item"], "problem": f["label"], "amount": f["amount"], "working": f["working"],
          "worked_out": worked_out(f, lines.count(f["line_no"]) == 1),
          "evidence": [{"document": x["doc_id"], "says": x["quote"].strip(), "value": x["value"]} for x in f["facts"]]}
@@ -44,43 +44,61 @@ def problems(body: str, sheet: dict) -> list[str]:
     plain = _REF.sub(" ", body)
     bad = [f"the number {n}" for n in numbers(plain) if Decimal(n) not in known]
     bad += [f"the reference {r}" for r in _REF.findall(body) if r.upper() not in refs]
-    if Decimal(sheet["total"]) not in {Decimal(n) for n in numbers(plain)}:
-        bad.append(f"the total {sheet['total']} is missing")
+    if Decimal(sheet["credit_requested"]) not in {Decimal(n) for n in numbers(plain)}:
+        bad.append(f"the credit requested, {sheet['credit_requested']}, is missing")
     return bad
 
 
 def template(sheet: dict) -> str:
-    """A plain letter built only from the facts, used when the model's letter fails the check twice."""
+    """A plain letter built only from the facts, used when the model's letter keeps failing its checks."""
     parts = [f"Hello,\n\nWe have checked invoice {sheet['invoice']} against our paperwork and found these differences."]
     for d in sheet["differences"]:
         docs = ", ".join(dict.fromkeys(e["document"] for e in d["evidence"]))
         parts.append(f"{d['item']}: {d['problem'].lower()}. {d['working']} = {d['amount']} (see {docs}).")
-    parts.append(f"Please send us a credit note for {sheet['total']}. If we have missed something, tell us and we will look "
+    parts.append(f"Please send us a credit note for {sheet['credit_requested']}. If we have missed something, tell us and we will look "
                  "again.\n\nKind regards,")
     return "\n\n".join(parts)
 
 
-def draft(library: Library, invoice_id: str, findings: list[dict], model, tracing: Tracing) -> dict:
+def draft(library: Library, invoice_id: str, findings: list[dict], model, tracing: Tracing, judge=None) -> dict:
+    """Write the email, check its facts with code, then have `judge` score what it says.
+
+    The code catches a number that is not in the evidence. Only the judge catches a real number used wrongly, such as
+    calling the overcharge the invoice's total. Either one sends the draft back.
+    """
     sheet = fact_sheet(library, invoice_id, findings)
     messages = [{"role": "user", "content": json.dumps(sheet, indent=1)}]
     rejected: list[list[str]] = []
+
+    def score(body: str) -> dict:
+        if not judge:
+            return {}
+        with tracing.span("score_letter", "EVALUATOR", input=body) as s:
+            scores = judge(body, sheet)
+            s.output(scores)
+        return scores
+
     with tracing.span("draft_letter", "CHAIN", input=sheet) as span:
-        for _ in range(2):
+        for _ in range(3):
             reply = model("write_letter", LETTER, messages)
-            body = text_of(reply)
+            body, scores = text_of(reply), {}
             bad = problems(body, sheet)
             with tracing.span("letter_gate", "GUARDRAIL", input=body) as g:
                 g.guardrail("letter_gate", not bad, "; ".join(bad))
             if not bad:
+                scores = score(body)
+                bad = [f"{k.replace('_', ' ')}: {v['reason']}" for k, v in scores.items() if v.get("score") is not None
+                       and float(v["score"]) < 0.5]
+            if not bad:
                 span.output(body)
-                return {"body": body, "source": "model", "rejected": rejected, "sheet": sheet}
+                return {"body": body, "source": "model", "rejected": rejected, "scores": scores, "sheet": sheet}
             rejected.append(bad)
             messages += [{"role": "assistant", "content": reply.content},
-                         {"role": "user", "content": "The letter contains things the evidence does not support: "
+                         {"role": "user", "content": "This letter failed its check: "
                                                      f"{'; '.join(bad)}. Rewrite it using only the facts given."}]
         body = template(sheet)
         span.output(body)
-    return {"body": body, "source": "template", "rejected": rejected, "sheet": sheet}
+        return {"body": body, "source": "template", "rejected": rejected, "scores": score(body), "sheet": sheet}
 
 
 def contact(library: Library) -> str:

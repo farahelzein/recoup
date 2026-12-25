@@ -41,3 +41,18 @@ def test_one_failed_case_does_not_lose_the_others(tmp_path, monkeypatch, capsys)
     calls = len([r for r in (tmp_path / "traces/agent/clean/trace.jsonl").read_text().splitlines() if '"gen_ai.request.model"' in r])
     assert calls and ok["cost"] == pytest.approx(calls * (100_000 * 0.10 + 10_000 * 0.50) / 1e6, abs=1e-4)
     assert saved["total"]["failed"] == 1 and "FAILED" in capsys.readouterr().out
+
+
+def test_repeats_keep_their_own_traces(tmp_path, monkeypatch):
+    class Model(Scripted):
+        def __init__(self, tracing):
+            super().__init__(run_evals.CASES[0])
+
+    monkeypatch.delenv("RECOUP_MODEL", raising=False)
+    monkeypatch.setattr(run_evals, "Claude", Model)
+    monkeypatch.setattr(run_evals, "OUT", tmp_path)
+    monkeypatch.setattr("sys.argv", ["run_evals", "--cases", run_evals.CASES[0].name, "--repeat", "3"])
+    run_evals.main()
+    saved = json.loads((tmp_path / "agent.json").read_text())
+    assert saved["total"]["cases"] == saved["total"]["all_right"] == 3 and [r["turn"] for r in saved["cases"]] == [1, 2, 3]
+    assert len(list((tmp_path / "traces/agent").iterdir())) == 3
