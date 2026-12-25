@@ -42,6 +42,8 @@ legitimate price rise, a split delivery, a repeat order, a credit note already i
 | Claude Haiku 5.5 | 5 | on | 89 of 90 | 0.00 | 44.20 | $0.18 |
 | Claude Haiku 5.5 | 5 | off | 85 of 90 | 156.00 | 0.00 | $0.14 |
 
+The raw results behind this table are in `evals/results/`.
+
 With the gate off, the agent keeps its tools and prompts, and the supplier's reviewer is off too.
 
 **What the gate stopped.** All five wrong answers came from one invoice, where the supplier had already refunded 52.00 on a credit

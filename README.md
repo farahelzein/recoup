@@ -40,6 +40,8 @@ ant auth login                   # or set ANTHROPIC_API_KEY in .env, ant CLI: ht
 python -m recoup                 # then open http://127.0.0.1:8000
 ```
 
+On Windows, after setup, you can also double-click `Start Recoup.bat`.
+
 Press **Check this invoice**. The sample supplier has seven invoice lines, with five real problems and two traps.
 
 ### Future AGI
