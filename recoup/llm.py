@@ -26,12 +26,13 @@ class Claude:
         if schema:
             config["format"] = {"type": "json_schema", "schema": schema}
         extra = {"tools": tools} if tools else {}
+        if "haiku" not in self.model:  # Haiku has no server-side fallback, so a declined request just stops the run
+            extra |= {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
         with self.tracing.span(name, "LLM", input=messages[-1]["content"]) as span:
             for _ in range(2):  # a schema failure is safe to resend once
                 reply = self.client.beta.messages.create(
                     model=self.model, max_tokens=16000, system=system, messages=messages, output_config=config,
-                    cache_control={"type": "ephemeral"}, betas=["server-side-fallback-2026-07-01"],
-                    fallbacks="default", **extra)
+                    cache_control={"type": "ephemeral"}, **extra)
                 if reply.stop_reason != "schema_enforcement_failed":
                     break
             span.llm(self.model, reply)

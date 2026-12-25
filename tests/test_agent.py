@@ -104,3 +104,19 @@ def test_letter_with_an_invented_number_is_rewritten(tmp_path):
     assert out["source"] == "model" and out["body"] == good and out["rejected"] == [["the number 14"]]
     out = letters.draft(a.library, c.invoice, found, Scripted(c, letters=[bad, bad]), Tracing(tmp_path))
     assert out["source"] == "template" and not letters.problems(out["body"], out["sheet"])
+
+
+@pytest.mark.parametrize("name, sentence", [
+    ("price_over_contract", "The difference of 1.30 per box across 40 boxes comes to 52.00."),
+    ("short_delivery", "That leaves 6 boxes billed but not received, which at 13.20 each comes to 79.20."),
+    ("line_math", "INV-2041 shows a quantity of 40 at a unit price of 13.20, which comes to 528.00. Please credit 54.00."),
+    ("two_problems_one_line", "The difference of 1.30 per box comes to 52.00. The 6 boxes not received come to 79.20. In all, 131.20."),
+])
+def test_true_sentences_from_the_first_live_run_are_not_blocked(name, sentence, tmp_path):
+    """The live traces showed the letter gate rejecting correct subtractions, so the code now works them out itself."""
+    c = case(name)
+    a, _, _ = audit(c, tmp_path)
+    sheet = letters.fact_sheet(a.library, c.invoice, [v for v in a.result()["verdicts"] if v["kind"] == "dispute"])
+    assert letters.problems(sentence, sheet) == []
+    wrong = sentence.replace("1.30", "1.40").replace(" 6 boxes", " 7 boxes").replace("528.00", "582.10")
+    assert wrong != sentence and letters.problems(wrong, sheet)

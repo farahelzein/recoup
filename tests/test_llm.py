@@ -63,3 +63,11 @@ def test_a_refusal_stops_the_run(server, tmp_path):
     replies.append(("refusal", []))
     with pytest.raises(ModelStopped):
         Claude(Tracing(tmp_path))("investigate", "s", [{"role": "user", "content": "go"}])
+
+
+def test_haiku_is_called_without_the_fallback_it_does_not_have(server, tmp_path):
+    seen, replies = server
+    replies.append(("end_turn", [{"type": "text", "text": "done"}]))
+    Claude(Tracing(tmp_path), model="claude-haiku-5-5")("investigate", "system", [{"role": "user", "content": "go"}])
+    headers, body = seen[0]
+    assert body["model"] == "claude-haiku-5-5" and "fallbacks" not in body and "anthropic-beta" not in headers

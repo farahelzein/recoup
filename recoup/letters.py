@@ -13,10 +13,25 @@ from .tracing import Tracing
 _REF = re.compile(r"\b[A-Z]{2,}[A-Z0-9]*-[A-Z0-9-]+\b")
 
 
+def worked_out(f: dict, alone: bool) -> dict:
+    """The in-between numbers a person would naturally mention, worked out here so that the model never has to."""
+    value = {x["role"]: Decimal(x["value"]) for x in f["facts"] if x["value"]}
+    received = sum((Decimal(x["value"]) for x in f["facts"] if x["role"] == "received_qty"), Decimal(0))
+    out = {}
+    if f["claim"] == "price_above_agreed":
+        out["overcharge per unit"] = value["billed_price"] - value["agreed_price"]
+    if f["claim"] == "short_delivery":
+        out["units billed but not received"] = value["billed_qty"] - received
+    if alone and f["claim"] in ("price_above_agreed", "math_error", "fee_above_cap", "missed_volume_discount"):
+        out["correct charge for this line"] = value["line_total"] - Decimal(f["amount"])
+    return {k: str(v) for k, v in out.items()}
+
+
 def fact_sheet(library: Library, invoice_id: str, findings: list[dict]) -> dict:
-    total = sum(Decimal(f["amount"]) for f in findings)
+    total, lines = sum(Decimal(f["amount"]) for f in findings), [f["line_no"] for f in findings]
     return {"supplier": library.supplier, "invoice": invoice_id, "total": str(total), "differences": [
         {"item": f["item"], "problem": f["label"], "amount": f["amount"], "working": f["working"],
+         "worked_out": worked_out(f, lines.count(f["line_no"]) == 1),
          "evidence": [{"document": x["doc_id"], "says": x["quote"].strip(), "value": x["value"]} for x in f["facts"]]}
         for f in findings]}
 

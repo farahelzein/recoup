@@ -19,7 +19,8 @@ def score_letter(body: str, sheet: dict) -> dict:
                "customer wants a credit note for that total."]
     for d in sheet["differences"]:
         said = " ".join(f"{e['document']} says: {e['says']}." for e in d["evidence"])
-        context.append(f"{d['item']}: {d['problem']}. {d['working']} = {d['amount']}. {said}")
+        extra = " ".join(f"The {k} is {v}." for k, v in d["worked_out"].items())
+        context.append(f"{d['item']}: {d['problem']}. {d['working']} = {d['amount']}. {extra} {said}")
     out = {}
     for name in METRICS:
         try:

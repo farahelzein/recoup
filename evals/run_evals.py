@@ -4,11 +4,14 @@
     python -m evals.run_evals --compare        also run it with the proof gate switched off
     python -m evals.run_evals --gate off       run only that second half
     python -m evals.run_evals --cases clean,short_delivery
+
+Set RECOUP_MODEL to test another model. Its results go to a file of its own.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
@@ -18,14 +21,22 @@ from dotenv import load_dotenv
 from recoup import letters
 from recoup.agent import Audit
 from recoup.documents import Document, Library
-from recoup.llm import Claude
+from recoup.llm import DEFAULT_MODEL, Claude
 from recoup.scores import score_letter
 from recoup.tracing import Tracing
 
 from .cases import CASES, Case
 
 OUT = Path("evals/results")
-PRICES = {"input": 4, "output": 20, "cache_read": 0.20, "cache_write": 5}  # claude-opus-5-6, dollars per million tokens
+PRICES = {  # dollars per million tokens
+    "claude-opus-5-6": {"input": 4, "output": 20, "cache_read": 0.20, "cache_write": 5},
+    "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},  # prompts under 100K tokens
+}
+
+
+def label(enforce: bool) -> str:
+    model = os.getenv("RECOUP_MODEL", DEFAULT_MODEL)
+    return "agent" + ("" if model == DEFAULT_MODEL else f"_{model}") + ("" if enforce else "_without_gate")
 
 
 def grade(case: Case, result: dict) -> dict:
@@ -43,21 +54,25 @@ def grade(case: Case, result: dict) -> dict:
     return {"lines": len(case.answer), "right": right, "false_accusation": str(false_accusation), "missed": str(missed)}
 
 
-def cost(trace: Path) -> float:
+def cost(trace: Path) -> float | None:
+    """What the run's Claude calls cost, or None when a model answered whose price is not listed above."""
     spans = [json.loads(row)["attributes"] for row in trace.read_text(encoding="utf-8").splitlines()] if trace.exists() else []
-    return sum(a.get(f"gen_ai.usage.{kind}_tokens", 0) * price for a in spans for kind, price in PRICES.items()
-               if "gen_ai.request.model" in a) / 1e6
+    calls = [a for a in spans if "gen_ai.request.model" in a]
+    if any(a["gen_ai.response.model"] not in PRICES for a in calls):
+        return None
+    return round(sum(a.get(f"gen_ai.usage.{kind}_tokens", 0) * price for a in calls
+                     for kind, price in PRICES[a["gen_ai.response.model"]].items()) / 1e6, 4)
 
 
 def try_case(case: Case, enforce: bool) -> dict:
     """One failed case must not lose the results of the others. It is reported as failed, never skipped."""
-    folder = OUT / "traces" / ("gate" if enforce else "no_gate") / case.name
+    folder = OUT / "traces" / label(enforce) / case.name
     (folder / "trace.jsonl").unlink(missing_ok=True)
     try:
         out = run_case(case, enforce, folder)
     except Exception as e:
         out = {"case": case.name, "failed": f"{type(e).__name__}: {e}"[:300]}
-    return out | {"cost": round(cost(folder / "trace.jsonl"), 4)}
+    return out | {"cost": cost(folder / "trace.jsonl")}
 
 
 def run_case(case: Case, enforce: bool, folder: Path) -> dict:
@@ -89,25 +104,26 @@ def main() -> None:
     cases = [c for c in CASES if not names or c.name in names]
     OUT.mkdir(parents=True, exist_ok=True)
     for enforce in ([True, False] if a.compare else [a.gate == "on"]):
-        label = "with the proof gate" if enforce else "without the proof gate"
+        title = "with the proof gate" if enforce else "without the proof gate"
         with ThreadPoolExecutor(4) as pool:
             every = list(pool.map(lambda c: try_case(c, enforce), cases))
         rows, failed = [r for r in every if "failed" not in r], [r for r in every if "failed" in r]
-        print(f"\n{label}\n{'case':<26}{'lines right':>12}{'false accusation':>18}{'missed':>9}{'rejected':>10}{'grounded':>10}")
+        print(f"\n{title}\n{'case':<26}{'lines right':>12}{'false accusation':>18}{'missed':>9}{'rejected':>10}{'grounded':>10}")
         for r in rows:
             grounded = r.get("future_agi", {}).get("groundedness", {}).get("score", "")
             print(f"{r['case']:<26}{r['right']:>9}/{r['lines']}{r['false_accusation']:>18}{r['missed']:>9}{r['rejected']:>10}"
                   f"{grounded!s:>10}")
         for r in failed:
             print(f"{r['case']:<26} FAILED {r['failed']}")
-        total = {"cases": len(rows), "failed": len(failed), "cost": round(sum(r["cost"] for r in every), 2),
+        costs = [r["cost"] for r in every]
+        total = {"cases": len(rows), "failed": len(failed), "cost": None if None in costs else round(sum(costs), 2),
                  "lines": sum(r["lines"] for r in rows), "right": sum(r["right"] for r in rows),
                  "false_accusation": str(sum(Decimal(r["false_accusation"]) for r in rows)),
                  "missed": str(sum(Decimal(r["missed"]) for r in rows))}
         print(f"{total['right']} of {total['lines']} lines right, {total['false_accusation']} falsely accused, "
-              f"{total['missed']} missed, {len(failed)} cases failed, ${total['cost']:.2f} of Claude calls")
-        name = "agent.json" if enforce else "agent_without_gate.json"
-        (OUT / name).write_text(json.dumps({"total": total, "cases": every}, indent=1), encoding="utf-8")
+              f"{total['missed']} missed, {len(failed)} cases failed, "
+              + (f"${total['cost']:.2f} of Claude calls" if total["cost"] is not None else "cost unknown"))
+        (OUT / f"{label(enforce)}.json").write_text(json.dumps({"total": total, "cases": every}, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":
