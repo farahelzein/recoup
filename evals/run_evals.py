@@ -2,6 +2,7 @@
 
     python -m evals.run_evals                  the agent as shipped
     python -m evals.run_evals --compare        also run it with the proof gate switched off
+    python -m evals.run_evals --gate off       run only that second half
     python -m evals.run_evals --cases clean,short_delivery
 """
 from __future__ import annotations
@@ -24,6 +25,7 @@ from recoup.tracing import Tracing
 from .cases import CASES, Case
 
 OUT = Path("evals/results")
+PRICES = {"input": 4, "output": 20, "cache_read": 0.20, "cache_write": 5}  # claude-opus-5-6, dollars per million tokens
 
 
 def grade(case: Case, result: dict) -> dict:
@@ -41,8 +43,25 @@ def grade(case: Case, result: dict) -> dict:
     return {"lines": len(case.answer), "right": right, "false_accusation": str(false_accusation), "missed": str(missed)}
 
 
-def run_case(case: Case, enforce: bool) -> dict:
-    tracing = Tracing(OUT / "traces" / ("gate" if enforce else "no_gate") / case.name)
+def cost(trace: Path) -> float:
+    spans = [json.loads(row)["attributes"] for row in trace.read_text(encoding="utf-8").splitlines()] if trace.exists() else []
+    return sum(a.get(f"gen_ai.usage.{kind}_tokens", 0) * price for a in spans for kind, price in PRICES.items()
+               if "gen_ai.request.model" in a) / 1e6
+
+
+def try_case(case: Case, enforce: bool) -> dict:
+    """One failed case must not lose the results of the others. It is reported as failed, never skipped."""
+    folder = OUT / "traces" / ("gate" if enforce else "no_gate") / case.name
+    (folder / "trace.jsonl").unlink(missing_ok=True)
+    try:
+        out = run_case(case, enforce, folder)
+    except Exception as e:
+        out = {"case": case.name, "failed": f"{type(e).__name__}: {e}"[:300]}
+    return out | {"cost": round(cost(folder / "trace.jsonl"), 4)}
+
+
+def run_case(case: Case, enforce: bool, folder: Path) -> dict:
+    tracing = Tracing(folder)
     lib = Library("Harbor Paper Supply", [Document(k.split("__")[1], k.split("__")[0], t) for k, t in case.docs.items()])
     model = Claude(tracing)
     try:
@@ -63,27 +82,32 @@ def main() -> None:
     load_dotenv()
     p = argparse.ArgumentParser()
     p.add_argument("--compare", action="store_true")
+    p.add_argument("--gate", choices=["on", "off"], default="on")
     p.add_argument("--cases", default="")
     a = p.parse_args()
     names = set(filter(None, a.cases.split(",")))
     cases = [c for c in CASES if not names or c.name in names]
     OUT.mkdir(parents=True, exist_ok=True)
-    for enforce in ([True, False] if a.compare else [True]):
+    for enforce in ([True, False] if a.compare else [a.gate == "on"]):
         label = "with the proof gate" if enforce else "without the proof gate"
         with ThreadPoolExecutor(4) as pool:
-            rows = list(pool.map(lambda c: run_case(c, enforce), cases))
+            every = list(pool.map(lambda c: try_case(c, enforce), cases))
+        rows, failed = [r for r in every if "failed" not in r], [r for r in every if "failed" in r]
         print(f"\n{label}\n{'case':<26}{'lines right':>12}{'false accusation':>18}{'missed':>9}{'rejected':>10}{'grounded':>10}")
         for r in rows:
             grounded = r.get("future_agi", {}).get("groundedness", {}).get("score", "")
             print(f"{r['case']:<26}{r['right']:>9}/{r['lines']}{r['false_accusation']:>18}{r['missed']:>9}{r['rejected']:>10}"
                   f"{grounded!s:>10}")
-        total = {"lines": sum(r["lines"] for r in rows), "right": sum(r["right"] for r in rows),
+        for r in failed:
+            print(f"{r['case']:<26} FAILED {r['failed']}")
+        total = {"cases": len(rows), "failed": len(failed), "cost": round(sum(r["cost"] for r in every), 2),
+                 "lines": sum(r["lines"] for r in rows), "right": sum(r["right"] for r in rows),
                  "false_accusation": str(sum(Decimal(r["false_accusation"]) for r in rows)),
                  "missed": str(sum(Decimal(r["missed"]) for r in rows))}
         print(f"{total['right']} of {total['lines']} lines right, {total['false_accusation']} falsely accused, "
-              f"{total['missed']} missed")
+              f"{total['missed']} missed, {len(failed)} cases failed, ${total['cost']:.2f} of Claude calls")
         name = "agent.json" if enforce else "agent_without_gate.json"
-        (OUT / name).write_text(json.dumps({"total": total, "cases": rows}, indent=1), encoding="utf-8")
+        (OUT / name).write_text(json.dumps({"total": total, "cases": every}, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":
