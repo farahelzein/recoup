@@ -237,7 +237,8 @@ const on={
     const r=e.stats.rejected;log(`Finished. ${r?`${r} ${r===1?"claim was":"claims were"} blocked on the way.`:"Nothing had to be blocked."}`)},
   end:e=>{busy=false;run.over=true;run.status=e.status;for(const [n,c,yes] of e.decisions)decided[n+c]=yes;
     say(e.status==="failed"?"The check could not go on. Finished lines are saved. The reason is in the list on the right.":"");
-    draw();buttons();offer()},
+    draw();buttons();offer();
+    api("/api/state").then(fresh=>state=fresh,()=>{})},  // so that this check is found again after looking at another invoice
 };
 function status(){
   const left=plan.filter(l=>!verdicts.some(v=>v.line_no===l.line_no)).length;
