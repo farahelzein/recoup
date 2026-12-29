@@ -5,9 +5,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from recoup.agent import tool_specs
+from evals.cases import CASES
+from recoup.agent import TOOLS, Audit
 from recoup.llm import Claude, ModelStopped
+from recoup.prompts import INVESTIGATOR
 from recoup.tracing import Tracing
+from tests.scripted import Scripted
+from tests.test_gate import library
 
 
 @pytest.fixture
@@ -38,24 +42,31 @@ def server(monkeypatch):
     srv.shutdown()
 
 
-def test_request_shape_and_history_round_trip(server, tmp_path):
+def test_what_python_asks_claude_itself(server, tmp_path):
     seen, replies = server
-    thinking = {"type": "thinking", "thinking": "", "signature": "sig"}
-    replies += [("tool_use", [thinking, {"type": "tool_use", "id": "t1", "name": "list_documents", "input": {}}]),
-                ("end_turn", [{"type": "text", "text": "done"}])]
-    model, messages = Claude(Tracing(tmp_path)), [{"role": "user", "content": "go"}]
-    first = model("investigate", "system", messages, tools=tool_specs())
-    messages += [{"role": "assistant", "content": first.content},
-                 {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "[]", "is_error": False}]}]
-    model("investigate", "system", messages, tools=tool_specs())
-    headers, body = seen[1]
+    replies.append(("end_turn", [{"type": "text", "text": "done"}]))
+    Claude(Tracing(tmp_path))("review", "system", [{"role": "user", "content": "go"}])
+    headers, body = seen[0]
     assert body["model"] == "claude-opus-5-6" and body["fallbacks"] == "default" and body["output_config"] == {"effort": "medium"}
     assert headers["anthropic-beta"] == "server-side-fallback-2026-07-01"
-    assert not {"temperature", "tool_choice", "thinking"} & set(body)
-    assert body["messages"][1]["content"][0] == thinking  # thinking blocks go back unchanged
-    spans = [json.loads(row) for row in (tmp_path / "trace.jsonl").read_text().splitlines()]
-    assert [s["attributes"]["gen_ai.usage.cache_write_tokens"] for s in spans] == [7, 7]  # needed to work out the real cost
-    assert {t["name"] for t in body["tools"]} >= {"set_plan", "dispute", "clear_line", "ask_owner"}
+    assert not {"temperature", "tool_choice", "thinking", "tools"} & set(body)
+    span = json.loads((tmp_path / "trace.jsonl").read_text())
+    assert span["attributes"]["gen_ai.usage.cache_write_tokens"] == 7  # needed to work out the real cost
+
+
+def test_what_omega_asks_claude(tmp_path):
+    claude, case = Scripted(CASES[0]), CASES[0]
+    Audit(library(case), case.invoice, [], claude, Tracing(tmp_path)).run()
+    first, second = claude.requests[:2]
+    assert first["model"] == "claude-opus-5-6" and first["output_config"] == {"effort": "medium"} and first["system"][0]["text"] == INVESTIGATOR
+    assert [t["name"] for t in first["tools"]] == list(TOOLS)  # only Recoup's own tools: no web, no files, no shell
+    assert not {"temperature", "tool_choice", "mcp_servers"} & set(first)
+    said = second["messages"][1]["content"]
+    assert said[0] == {"type": "thinking", "thinking": "", "signature": "signed-1"}  # thinking blocks go back unchanged
+    listed = second["messages"][2]["content"][0]["content"]
+    assert json.loads(listed)[0]["doc_id"] == "INV-2041"  # the text itself, not a string inside a string
+    spans = [json.loads(row)["attributes"] for row in (tmp_path / "trace.jsonl").read_text().splitlines() if '"investigate"' in row]
+    assert len(spans) == len(claude.requests) and all(s["gen_ai.usage.cache_read_tokens"] == 7 for s in spans)
 
 
 def test_a_refusal_stops_the_run(server, tmp_path):

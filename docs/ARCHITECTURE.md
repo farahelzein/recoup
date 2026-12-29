@@ -22,6 +22,52 @@ finds, and code checks.
    replaced by a plain template.
 9. **Send.** Only the owner's button sends. No agent tool can.
 
+## What Omega does, and what Python does
+
+Omega, Future AGI's agent framework, is a Node library. `recoup/engine/run.mjs` builds the investigator as an Omega agent, and Python
+starts it as a separate process and talks to it in JSON lines.
+
+| Omega | Python |
+| --- | --- |
+| Runs the agent loop until the job is finished | Runs every tool, because every tool passes through the proof gate |
+| Calls Claude, with retries and prompt caching | Takes the supplier's side in the review, and writes the email |
+| Checks each tool call against its schema | Checks each claim against the paperwork |
+| Saves the conversation after every step (`DurableRunController`) | Saves the plan and the verdicts after every tool call |
+| Finds a run whose process died and takes it over (`DurableRunWorker`) | Notices the death, and starts Omega again on the same store |
+
+The agent has Recoup's nine tools and nothing else. Omega's web, file and shell tools are not given to it.
+
+## Being stopped halfway
+
+Two things are saved, by two parties: the conversation by Omega, and the verdicts by Python. A verdict is written to disk before
+Omega hears that it was accepted. So wherever the cut falls:
+
+| The cut comes | What happens next |
+| --- | --- |
+| while Claude is thinking | Omega asks again from the last saved step |
+| while a tool runs | The step is done again |
+| after a verdict is saved, before the agent hears of it | The agent submits it again, and is told it is already recorded |
+| after the last line | Nothing is left to do, and the result is shown |
+
+If Omega's saved conversation is lost altogether, a new agent is given the plan, the verdicts and the open lines, and does only
+those. If a paper was changed in the meantime, the check starts again, because its verdicts may no longer be true.
+
+Stopping is always done the hard way, by ending the process. There is no gentler path that could work while the real one is broken.
+A check that crashes three times in a row waits for the owner, and so does one that Claude's API refuses, for example for lack of credit.
+
+Omega also keeps a journal that refuses to repeat a tool call that was cut off, since a payment might have gone through. We turn it
+off for a reason: no tool here changes anything outside the saved run, and Python recognises a verdict it already has.
+
+## Paperwork from strangers
+
+Suppliers write numbers, dates and order references in many ways, so code reads the common ones into one form. Where a paper is still
+ambiguous, the gate refuses to accuse:
+
+- Two prices with no dates that decide between them, or a second price in the same contract.
+- A delivery or a credit note that lists the item without saying for which order or invoice.
+- A line total that differs from quantity x price by exactly a tax column.
+- A name that fits two rows of the invoice, or an invoice without headings.
+
 ## Claims and their proof
 
 | Claim | Evidence it needs | Amount, computed by code |
@@ -53,12 +99,12 @@ duplicates and arithmetic errors can never become rules.
 
 ## Tracing
 
-One trace per audit: the agent span holds each model call, each tool call and each reviewer check. A blocked claim is recorded as a
+One trace per audit: the agent span holds each model call, each tool call and each reviewer check, whichever process made it. A blocked claim is recorded as a
 guardrail result with the rule that blocked it. Letter drafts, letter checks and Future AGI scores join the same project.
 
 ## Choices we made
 
-- **The loop is ours.** Each rejection must return to the model as a tool result, and each approval must come from a person. A
-  hand-written loop shows both plainly.
+- **Omega for the loop, Python for the judgment.** Getting through a long job without losing the thread is a solved problem in Omega.
+  Deciding what may be claimed is the point of Recoup, so it stays in code we can read and attack.
 - **No vector search.** One supplier's paperwork is small. Exact search by item code is easier to trust and to test.
 - **SQLite and plain files.** Setup is one command.

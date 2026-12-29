@@ -5,7 +5,7 @@ import json
 import re
 from decimal import Decimal
 
-from .documents import Library, numbers
+from .documents import Library, number, numbers
 from .llm import text_of
 from .prompts import LETTER
 from .tracing import Tracing
@@ -15,8 +15,8 @@ _REF = re.compile(r"\b[A-Z]{2,}[A-Z0-9]*-[A-Z0-9-]+\b")
 
 def worked_out(f: dict, alone: bool) -> dict:
     """The in-between numbers a person would naturally mention, worked out here so that the model never has to."""
-    value = {x["role"]: Decimal(x["value"]) for x in f["facts"] if x["value"]}
-    received = sum((Decimal(x["value"]) for x in f["facts"] if x["role"] == "received_qty"), Decimal(0))
+    value = {x["role"]: number(x["value"]) for x in f["facts"] if x["value"]}
+    received = sum((number(x["value"]) for x in f["facts"] if x["role"] == "received_qty"), Decimal(0))
     out = {}
     if f["claim"] == "price_above_agreed":
         out["overcharge per unit"] = value["billed_price"] - value["agreed_price"]

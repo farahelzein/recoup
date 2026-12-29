@@ -43,9 +43,9 @@ def strip(m):
     return {"role": m["role"], "content": [{k: v for k, v in b.items() if k != "cache_control"} for b in m["content"]]}
 
 
-@pytest.mark.parametrize("moment", ["read_document", "set_plan", "dispute", "finish"])
-@pytest.mark.parametrize("when", ["before", "after"])
-def test_the_agent_process_is_killed(moment, when, papers, tmp_path):
+@pytest.mark.parametrize("when, moment", [("before", "read_document"), ("after", "read_document"), ("before", "set_plan"),
+                                          ("after", "set_plan"), ("before", "dispute"), ("after", "dispute"), ("before", "finish")])
+def test_the_agent_process_is_killed(when, moment, papers, tmp_path):
     """Killed while a tool is being called, with its result either not yet saved or saved but never delivered."""
     claude, hits = model(), []
 
@@ -92,6 +92,26 @@ def test_stop_and_continue(papers, tmp_path):
     again.check(papers, [], lambda tracing: claude)
     assert again.status == "done" and again.result["totals"] == RIGHT
     assert [n for n, _ in verdicts(again.events)] == [1, 2, 3, 4, 5, 6, 7]
+
+
+def test_claude_stops_answering_halfway(papers, tmp_path):
+    """No credit, no internet: the check says so, keeps its work, and carries on when asked."""
+    claude, run = model(), Run.create(tmp_path / "runs", papers.supplier, "INV-2041")
+    emit = run.emit
+
+    def out_of_credit(kind, data):
+        emit(kind, data)
+        if kind == "verdict" and data["line_no"] == 2:
+            claude.broken = "Your credit balance is too low"
+
+    run.emit = out_of_credit
+    run.begin()
+    run.check(papers, [], lambda tracing: claude)
+    assert run.status == "failed" and "credit balance is too low" in run.events[-1]["text"]
+    claude.broken, run.emit = "", emit
+    run.begin()
+    run.check(papers, [], lambda tracing: claude)
+    assert run.status == "done" and run.result["totals"] == RIGHT and [n for n, _ in verdicts(run.events)] == [1, 2, 3, 4, 5, 6, 7]
 
 
 def test_a_crashed_agent_is_picked_up_without_being_asked(papers, tmp_path):

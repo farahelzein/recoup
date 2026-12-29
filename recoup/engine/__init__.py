@@ -27,7 +27,7 @@ class EngineStopped(RuntimeError):
 def install() -> None:
     if (HERE / "node_modules" / "@future-agi" / "omega-core" / "package.json").exists():
         return
-    print("Installing Omega (once, a few seconds) ...", flush=True)
+    print("Installing Omega (once, about half a minute) ...", flush=True)
     done = nodejs_wheel.npm(["ci", "--ignore-scripts", "--no-audit", "--no-fund"], return_completed_process=True, cwd=HERE,
                             capture_output=True, text=True, encoding="utf-8", errors="replace")
     if done.returncode:
@@ -47,8 +47,9 @@ class Engine:
         self.process: subprocess.Popen | None = None
         self.stopped = False
 
-    def run(self, job: dict, on_tool: Callable[[dict], str], on_model: Callable[[dict], None]) -> str:
-        """Run the agent, or carry on with it, until it ends. Returns Omega's final status."""
+    def run(self, job: dict, on_tool: Callable[[dict], str], on_model: Callable[[dict], None],
+            finished: Callable[[], bool]) -> None:
+        """Run the agent, or carry on with it, until it is finished or has nothing more to say."""
         install()
         env = os.environ | {"OMEGA_HOME": str(self.folder.resolve()), "OMEGA_STORE_ENCRYPTION": "off", "NODE_NO_WARNINGS": "1"}
         with (self.folder / "engine.log").open("a", encoding="utf-8") as log:
@@ -65,13 +66,16 @@ class Engine:
                     if kind == "model":
                         on_model(body)
                     elif kind == "tool":
-                        self._send({"id": body["id"], "text": on_tool(body)})
+                        text = on_tool(body)
+                        if finished():  # a closing remark from the model would only cost time and money
+                            return
+                        self._send({"id": body["id"], "text": text})
                     elif kind == "failed":
                         raise EngineStopped(body, crashed=False)
                     elif kind == "end":
                         if body["status"] == "failed":
                             raise EngineStopped(body["error"], crashed=False)
-                        return body["status"]
+                        return
                 raise EngineStopped
             finally:
                 self.process.kill()

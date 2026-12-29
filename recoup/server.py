@@ -6,22 +6,27 @@ import os
 import re
 import smtplib
 import threading
-from decimal import Decimal
+import uuid
 from email.message import EmailMessage
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import letters, sample
-from .documents import KINDS, Library
+from . import papers as papers_in
+from .documents import KINDS, Library, number
 from .gate import RULEABLE
+from .llm import ModelStopped
 from .memory import Memory
 from .runs import TRIES, Run
 from .scores import score_letter
 from .tracing import Tracing
 
+MAX_FILE = 10_000_000
 STATIC = Path(__file__).parent / "static"
 
 
@@ -62,12 +67,24 @@ def claude(tracing: Tracing):
 
 def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
     app = FastAPI(title="Recoup")
+
+    @app.middleware("http")
+    async def own_page_only(request: Request, call_next):
+        """Another website open in the same browser must not be able to start checks or read papers."""
+        origin = request.headers.get("origin", "")
+        if origin and urlsplit(origin).netloc != request.headers.get("host"):
+            return JSONResponse({"detail": "Only Recoup's own page may do this."}, 403)
+        return await call_next(request)
+
     papers, runs_dir, outbox = home / "suppliers", home / "runs", home / "outbox"
     papers.mkdir(parents=True, exist_ok=True)
     memory = Memory(home / "memory.db")
     runs = {r.id: r for r in Run.load_all(runs_dir)}
     if not any(papers.iterdir()):
         sample.reset(papers)
+
+    def can_ask() -> bool:
+        return make_model is not claude or credentials()
 
     def folder(supplier: str) -> Path:
         match = next((p for p in papers.iterdir() if p.is_dir() and p.name == supplier), None)
@@ -76,7 +93,7 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         return match
 
     def path_of(supplier: str, doc_id: str) -> Path:
-        match = next((p for p in folder(supplier).iterdir() if p.stem.partition("__")[2] == doc_id), None)
+        match = next((p for p in folder(supplier).iterdir() if unquote(p.stem.partition("__")[2]) == doc_id), None)
         if not match:
             raise HTTPException(404, "There is no such document.")
         return match
@@ -109,10 +126,10 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
                 lib = Library.load(p)
                 suppliers.append({"name": p.name, "rulings": memory.rulings(p.name), "runs": latest(p.name, lib), "docs": [
                     {"id": d.id, "kind": d.kind, "text": d.text, "date": str(d.effective or "")} for d in lib.docs.values()]})
-        return {"suppliers": suppliers, "ready": make_model is not claude or credentials(),
+        return {"suppliers": suppliers, "ready": can_ask(),
                 "future_agi": bool(os.getenv("FI_API_KEY") and os.getenv("FI_SECRET_KEY"))}
 
-    @app.put("/api/suppliers/{supplier}/docs/{doc_id}")
+    @app.put("/api/suppliers/{supplier}/docs/{doc_id:path}")
     def edit(supplier: str, doc_id: str, body: TextIn):
         path = path_of(supplier, doc_id)
         if path.suffix.lower() == ".pdf":
@@ -120,14 +137,39 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         path.write_text(body.text, encoding="utf-8")
         return {"ok": True}
 
+    @app.post("/api/read")
+    async def read_file(name: str, request: Request):
+        """Read one dropped file and guess what it is. Nothing is saved until the owner has looked at it."""
+        data = await request.body()
+        if len(data) > MAX_FILE:
+            raise HTTPException(413, f"{name} is larger than 10 MB.")
+
+        def work():
+            tracing = Tracing(home / "scans" / uuid.uuid4().hex[:10]) if can_ask() else None
+            try:
+                return papers_in.read(name, data, (lambda: make_model(tracing)) if tracing else None)
+            except (papers_in.Unreadable, ModelStopped) as e:
+                raise HTTPException(400, str(e)) from None
+            finally:
+                if tracing:
+                    tracing.close()
+
+        return await run_in_threadpool(work)
+
     @app.post("/api/suppliers/{supplier}/docs")
     def add(supplier: str, body: NewDocument):
-        if body.kind not in KINDS or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{1,40}", body.doc_id):
-            raise HTTPException(400, "Choose a kind, and use letters, digits and dashes for the reference.")
-        where = folder(supplier)
-        if any(p.stem.partition("__")[2] == body.doc_id for p in where.iterdir()):
-            raise HTTPException(409, "That reference is already in use.")
-        (where / f"{body.kind}__{body.doc_id}.txt").write_text(body.text, encoding="utf-8")
+        """Add a paper. A supplier that is not on file yet starts with its first paper."""
+        if not re.fullmatch(r"\w[\w &.,'()-]{0,58}[\w)]", supplier):
+            raise HTTPException(400, "Use a supplier name of 2 to 60 letters, digits, spaces and simple punctuation.")
+        if body.kind not in KINDS or not re.fullmatch(r"[A-Za-z0-9][\w /#-]{0,40}", body.doc_id):
+            raise HTTPException(400, "Choose a kind, and use letters, digits, dashes and slashes for the reference.")
+        if not body.text.strip():
+            raise HTTPException(400, "This paper is empty.")
+        where = papers / supplier
+        where.mkdir(exist_ok=True)
+        if any(unquote(p.stem.partition("__")[2]).casefold() == body.doc_id.casefold() for p in where.iterdir()):
+            raise HTTPException(409, f"{body.doc_id} is already on file for {supplier}.")
+        (where / f"{body.kind}__{quote(body.doc_id, safe=' ')}.txt").write_text(body.text, encoding="utf-8")
         return {"ok": True}
 
     @app.post("/api/reset")
@@ -208,7 +250,7 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
                 raise HTTPException(400, "This kind of problem is checked every time, so it cannot become a rule.")
             role = "billed_price" if body.claim == "price_above_agreed" else "line_total"
             limit = next(f["value"] for f in v["facts"] if f["role"] == role)
-            ruling = memory.add(run.supplier, body.claim, v["item"], Decimal(limit), body.reason or "Accepted by the owner")
+            ruling = memory.add(run.supplier, body.claim, v["item"], number(limit), body.reason or "Accepted by the owner")
         return {"ruling_id": ruling}
 
     @app.post("/api/runs/{run_id}/letter")
@@ -251,7 +293,7 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
 
     for run in runs.values():  # Recoup was closed, or crashed, in the middle of these: finish the job
         if run.status in ("working", "stopping"):
-            if run.status == "working" and run.tries < TRIES and (make_model is not claude or credentials()) \
+            if run.status == "working" and run.tries < TRIES and can_ask() \
                     and (papers / run.supplier).is_dir():
                 run.emit("interrupted", {"text": "Recoup was closed halfway. It is picking up from its last saved step."})
                 work(run)

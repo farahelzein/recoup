@@ -57,24 +57,28 @@ const claude = new AnthropicMessagesProvider({
   fetch: claudeFetch
 });
 const retrying = createRetryingModelProvider(claude);
-const ask = retrying.generate.bind(retrying);
-retrying.generate = async (request) => {
+const stream = retrying.stream.bind(retrying);
+retrying.generate = undefined; // one way in, so that no call to Claude goes untraced
+retrying.stream = async function* (request) {
   const from = Date.now();
   try {
-    const reply = await ask(request);
-    say({ model: {
-      ms: Date.now() - from, input: request.messages.at(-1)?.content, name: reply.raw?.model ?? job.model,
-      text: typeof reply.content === "string" ? reply.content : "", usage: reply.raw?.usage ?? {},
-      calls: (reply.toolCalls ?? []).map((c) => ({ tool: c.name, input: c.input })),
-      declined: reply.decline?.kind ?? reply.truncation?.kind ?? ""
-    } });
-    return reply;
+    for await (const event of stream(request)) {
+      if (event.kind === "model.stream.failed") throw new Error(event.error?.message ?? event.error ?? "The call to Claude failed.");
+      if (event.kind === "model.stream.completed") report(event.response, request, Date.now() - from);
+      yield event;
+    }
   } catch (error) {
     // Do not let Omega mark the run as failed: Python stops this process, and "Continue" picks the run up where it is.
     say({ failed: String(error?.message ?? error).slice(0, 500) });
-    return new Promise(() => {});
+    await new Promise(() => {});
   }
 };
+const report = (reply, request, ms) => say({ model: {
+  ms, input: request.messages.at(-1)?.content, name: reply.raw?.model ?? job.model,
+  text: typeof reply.content === "string" ? reply.content : "", usage: reply.raw?.usage ?? {},
+  calls: (reply.toolCalls ?? []).map((c) => ({ tool: c.name, input: c.arguments })),
+  declined: reply.decline?.kind ?? reply.truncation?.kind ?? ""
+} });
 
 let asked = 0;
 const READS = new Set(["list_documents", "read_document", "search_documents", "recall_rulings"]);

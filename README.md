@@ -8,7 +8,10 @@ twice. The proof is spread over a contract, an amendment, a purchase order and t
 Recoup reads that paperwork, works out which lines are wrong, and drafts the email asking for the money back. The owner approves
 each finding, and nothing is sent without them.
 
-Built for Future AGI Hacks, track 01, Real business problems.
+The agent runs on [Omega](https://github.com/future-agi/omega), Future AGI's agent framework. Stop it halfway, or kill it, and it
+finishes the job from its last saved step.
+
+Built for Future AGI Hacks. Work started on 24 December 2026, and nothing existed before 15 December.
 
 ## Why you can trust it
 
@@ -23,12 +26,13 @@ A wrong accusation costs a small business a supplier. So the model never has the
 | Says a line is fine | Paying needs proof too: an agreed price and a delivery |
 | Writes the email | Every number and reference in it must come from an approved finding |
 
-When proof is missing, the agent asks the owner. If a run dies halfway, the unchecked lines go to the owner and are never marked
-safe to pay.
+When proof is missing, the agent asks the owner. If the agent gives up early, the unchecked lines go to the owner and are never
+marked safe to pay.
 
 ## Run it
 
-You need Python 3.11, 3.12 or 3.13 and access to the Claude API.
+You need Python 3.11, 3.12 or 3.13 and a Claude API key. Omega runs on Node, which `pip` installs along with everything else, so
+there is nothing more to set up.
 
 ```bash
 git clone https://github.com/farahelzein/recoup && cd recoup
@@ -36,13 +40,24 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 cp .env.example .env             # Windows: copy .env.example .env
-ant auth login                   # or set ANTHROPIC_API_KEY in .env, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+# put your ANTHROPIC_API_KEY in .env
 python -m recoup                 # then open http://127.0.0.1:8000
 ```
 
 On Windows, after setup, you can also double-click `Start Recoup.bat`.
 
 Press **Check this invoice**. The sample supplier has seven invoice lines, with five real problems and two traps.
+
+### Stop it halfway
+
+Press **Stop** during a check, then **Continue**. Or be rougher: close the window or end the `node` or `python` process in the middle
+of a check, and start Recoup again. The check carries on by itself, keeps every finished line, and does only the rest. In a
+terminal, run the same command twice:
+
+```bash
+python -m recoup audit "workspace/suppliers/Harbor Paper Supply" INV-2041    # kill this one halfway
+python -m recoup audit "workspace/suppliers/Harbor Paper Supply" INV-2041    # and this one finishes it
+```
 
 ### Future AGI
 
@@ -58,9 +73,12 @@ Without keys the app still runs, and writes the same trace to `workspace/runs/<i
 
 ### Your own paperwork
 
-To check your own paperwork, make a folder in `workspace/suppliers/` for the supplier. Name each file `kind__REFERENCE.txt` or
-`.pdf`, for example `invoice__INV-2041.pdf`. The kinds are `invoice`, `contract`, `amendment`, `purchase_order`,
-`delivery_note`, `credit_note` and `email`.
+Press **Add papers**, or drop files anywhere on the page: PDF, Word, pictures or plain text, from any supplier. Recoup guesses what
+each paper is and its number, and you correct the guess before anything is saved. Add whatever you have of the contract, the order and the
+delivery note. The more there is, the more can be proved, and anything that cannot be proved becomes a question for you.
+
+It reads tax columns, `1,250.00` and `1.250,00` and `1,25,000.00`, `P.O. No. 77` and `PO-77`, and dates such as `5 Nov 2026` and
+`05/11/2026`. A picture or a scan has no text to quote, so Claude types it out first and you compare it with the original.
 
 ## Test it
 
@@ -70,14 +88,16 @@ python -m evals.attack_gate             # 30,820 false claims against the proof 
 python -m evals.run_evals --compare     # the real agent on 18 invoices, with and without the gate. Calls Claude.
 ```
 
-On those 18 invoices, half of them traps, Claude Opus 5.6 got 39 of 39 lines right in two runs out of two.
+On those 18 invoices, half of them traps, Claude Opus 5.6 got 39 of 39 lines right in two runs out of two. Those runs were made on
+25 December, before the agent moved to Omega, with the same prompts and tools.
 [docs/EVALS.md](docs/EVALS.md) has every result, including what the evals and traces made us fix.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  P[Supplier paperwork] --> A[Investigator<br/>plans, searches, reads, claims]
+  P[Supplier paperwork] --> A[Investigator, on Omega<br/>plans, searches, reads, claims]
+  A <-- every step --> C[(Saved run)]
   M[(Owner rulings)] --> A
   A -- claim with quotes --> G{Proof gate<br/>plain code}
   G -- rejected, with the reason --> A
@@ -93,7 +113,10 @@ flowchart LR
 | File | What it does |
 | --- | --- |
 | `recoup/gate.py` | The proof gate: evidence rules and all arithmetic. No model calls |
-| `recoup/agent.py` | The agent loop, its nine tools, and the reviewer |
+| `recoup/engine/run.mjs` | The investigator as an Omega agent: the loop, the calls to Claude, the saved conversation |
+| `recoup/agent.py` | Its nine tools, the reviewer, and the saved verdicts |
+| `recoup/runs.py` | One check on disk: stopping, continuing, and recovering from a crash |
+| `recoup/papers.py` | Reads a dropped file and guesses what it is |
 | `recoup/prompts.py` | Every prompt |
 | `recoup/letters.py` | The email and the check on its facts |
 | `recoup/memory.py` | The owner's standing decisions, in SQLite |
@@ -106,13 +129,14 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ## Limits
 
 - Items are matched by the code or name on the invoice. If the contract calls it something else, Recoup asks the owner.
-- One quote is one row of text. Scanned PDFs need OCR first.
-- Dates must be written like 2026-11-20 for the gate to tell which price was in force.
+- One quote is one row of text. For a scan, the proof is only as good as Claude's copy of it, which you are asked to check.
+- A date such as 03/04/2026 can be read two ways. If the supplier's other papers do not settle it and it decides a price, Recoup asks.
+- After a cut, the one step that was under way is done again. Finished lines never are.
 - The gate proves that quotes, numbers and arithmetic are right. Whether a clause means what the agent says is a judgment, so the
   reviewer checks it and the owner decides.
 - Amounts are before tax and in one currency.
 
-Default model: `claude-opus-5-6`, which needs 30-day data retention on your Anthropic account. Requests use Anthropic's
-server-side fallback, so a declined request is retried on another Claude model. Change the model with `RECOUP_MODEL`.
+Default model: `claude-opus-5-6`, which needs 30-day data retention on your Anthropic account. The reviewer and
+the email use Anthropic's server-side fallback, so a declined request is retried on another Claude model. Change the model with `RECOUP_MODEL`.
 
 MIT licensed.

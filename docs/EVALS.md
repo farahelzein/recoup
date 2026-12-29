@@ -1,5 +1,8 @@
 # Evals
 
+Sections 2 and later describe runs with Claude made on 25 December 2026, before the agent moved to Omega. The prompts and tools are the
+same, but these runs have not been repeated on Omega yet.
+
 ## 1. Attacking the proof gate
 
 `python -m evals.attack_gate` needs no key and runs in a few seconds. It takes 18 invoices with known answers and submits claims
@@ -30,6 +33,26 @@ overcharged by 514.80. Each quote was real and the arithmetic was right.
 
 Fee claims now apply only to fees, and an item that was ordered or delivered cannot be called a fee. The case is kept as
 `test_goods_cannot_be_disputed_as_a_fee`.
+
+
+### Cutting the agent off
+
+`tests/test_resume.py` also needs no key. A stand-in answers in Claude's place over HTTP, so Omega and its Anthropic provider are the
+real ones. The agent's process is killed at seven different moments: before and after a document is read, the plan is set and a claim is
+submitted, and just before the end. In other tests the owner presses Stop, Claude's API refuses to answer, Omega's saved
+conversation is deleted, a paper is changed in between, and the whole program is killed and started again.
+
+Every time the check ends with the same totals as an undisturbed one, with no finished line lost or done twice. The resumed conversation
+only ever adds to the old one, which Claude requires.
+
+These tests found a real fault. Omega's journal rightly refuses to repeat a tool call that was cut off, and at first that ended the
+check for good.
+
+### Paperwork in other styles
+
+`tests/test_unseen.py` has three suppliers that look nothing like the sample: an Indian tax invoice, a German one with decimal commas,
+and a cleaning company that bills hours in whole amounts. The gate accepts the true findings, and refuses to accuse when dates,
+prices or deliveries can be read two ways.
 
 ## 2. The whole agent
 

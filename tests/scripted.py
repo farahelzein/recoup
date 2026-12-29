@@ -16,6 +16,7 @@ from recoup.prompts import REVIEWER
 
 class Scripted:
     model, effort = "claude-opus-5-6", "medium"
+    broken = ""  # what Claude's API answers every request with, if it refuses them
 
     def __init__(self, case: Case, first=(), reviews=(), letters=(), refuse_with=None):
         self.case, self.reviews, self.letters, self.refuse_with = case, list(reviews), list(letters), refuse_with
@@ -81,6 +82,14 @@ class Scripted:
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+                if scripted.broken:
+                    out = json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": scripted.broken}}).encode()
+                    self.send_response(400)
+                    self.send_header("content-type", "application/json")
+                    self.send_header("content-length", str(len(out)))
+                    self.end_headers()
+                    self.wfile.write(out)
+                    return
                 if body.get("stream"):
                     out, kind = events(scripted.answer(body)).encode(), "text/event-stream"
                 else:

@@ -9,6 +9,7 @@
 :root{--desk:#e6ebe8;--paper:#fff;--ink:#16211c;--soft:#56645d;--rule:#cdd6d1;--red:#ad2219;--redbg:#fbeceb;--green:#1b6642;
 --greenbg:#e8f3ed;--amber:#7d5200;--amberbg:#fbf2df;--accent:#134e4a;--mono:ui-monospace,"Cascadia Mono",Consolas,Menlo,monospace}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--desk);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
 button,select,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:1px solid var(--rule);background:var(--paper);border-radius:6px;padding:6px 12px}
@@ -20,7 +21,16 @@ header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px
 header h1{font-size:20px;margin:0;letter-spacing:-.01em}
 header p{margin:0;color:#b9c7c0;flex:1 1 260px}
 header select{background:#24332c;color:#fff;border:1px solid #47594f;border-radius:6px;padding:6px 8px}
+header button{background:none;color:#fff;border-color:#47594f}
 header button.main{background:#fff;color:var(--ink);border-color:#fff}
+.papers{list-style:none;margin:0 0 14px;padding:0}
+.papers li{border-top:1px solid var(--rule);padding:10px 0;display:grid;grid-template-columns:minmax(0,1fr) 170px 170px auto;gap:8px;align-items:center}
+.papers li>*{margin:0}.papers details{grid-column:1/-1}.papers textarea{min-height:220px}
+.papers .warn{grid-column:1/-1;font-size:13px;color:var(--amber)}
+.drop{display:block;border:2px dashed var(--rule);border-radius:8px;padding:26px;text-align:center;margin:12px 0;cursor:pointer}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--greenbg)}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}
+.drop:focus-within{outline:2px solid var(--accent)}
 .notice{padding:10px 24px;background:var(--amberbg);color:var(--amber);border-bottom:1px solid #ead9b0}
 main{display:grid;grid-template-columns:210px minmax(0,1fr) 370px;gap:20px;padding:20px 24px;align-items:start;max-width:1560px;margin:auto}
 h2{font-size:14px;margin:0 0 8px}
@@ -64,6 +74,7 @@ details summary{cursor:pointer;color:var(--soft);font-size:13px;margin-top:6px}
 .log li:first-child{border:0}
 .log .blocked{background:var(--redbg);margin:0 -16px;padding:9px 16px;border-left:4px solid var(--red)}
 .log .blocked b{color:var(--red)}
+.log .kept{background:var(--greenbg);margin:0 -16px;padding:9px 16px;border-left:4px solid var(--green)}
 .log .quiet{color:var(--soft)}
 .empty{color:var(--soft)}
 dialog{border:1px solid var(--rule);border-radius:8px;padding:20px 24px;width:min(860px,94vw);max-height:88vh}
@@ -72,7 +83,7 @@ dialog pre{font:13px/1.6 var(--mono);overflow:auto;background:#f5f7f6;padding:14
 dialog textarea{font:13px/1.6 var(--mono);min-height:380px;white-space:pre;overflow:auto}
 mark{background:#ffe58a;color:inherit;padding:2px 0}
 @media(max-width:1080px){main{grid-template-columns:1fr}.log{position:static;max-height:420px}.docs{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}}
-@media(max-width:560px){main,header{padding-left:14px;padding-right:14px}.sheet{padding:16px}.line .top{grid-template-columns:1fr auto}.line pre{grid-column:1/-1}.totals b{font-size:18px}}
+@media(max-width:560px){.papers li{grid-template-columns:1fr 1fr}.papers li>b{grid-column:1/-1}main,header{padding-left:14px;padding-right:14px}.sheet{padding:16px}.line .top{grid-template-columns:1fr auto}.line pre{grid-column:1/-1}.totals b{font-size:18px}}
 </style>
 </head>
 <body>
@@ -81,6 +92,7 @@ mark{background:#ffe58a;color:inherit;padding:2px 0}
   <p>Checks supplier invoices, and proves every overcharge before you see it.</p>
   <select id="supplier" aria-label="Supplier"></select>
   <select id="invoice" aria-label="Invoice"></select>
+  <button id="again" hidden>Start over</button>
   <button class="main" id="run">Check this invoice</button>
 </header>
 <div class="notice" id="notice" hidden></div>
@@ -88,7 +100,7 @@ mark{background:#ffe58a;color:inherit;padding:2px 0}
   <section>
     <h2>Paperwork</h2>
     <ul class="docs" id="docs"></ul>
-    <div class="act" style="margin:0 0 20px"><button id="add">Add document</button><button id="reset">Reset sample</button></div>
+    <div class="act" style="margin:0 0 20px"><button id="add">Add papers</button><button id="reset">Reset sample</button></div>
     <h2>What you decided before</h2>
     <div id="rules"></div>
   </section>
@@ -113,7 +125,7 @@ const el=(tag,props={},...kids)=>{const n=Object.assign(document.createElement(t
 const KIND={invoice:"Invoice",contract:"Contract",amendment:"Contract amendment",purchase_order:"Purchase order",delivery_note:"Delivery note",credit_note:"Credit note",email:"Email"};
 const NAMES={price_above_agreed:"Billed above the agreed price",short_delivery:"Billed for goods not received",duplicate_billing:"Same order billed twice",math_error:"Line total does not add up",unagreed_fee:"Fee the contract does not allow",fee_above_cap:"Fee above the contract limit",missed_volume_discount:"Volume discount not applied"};
 const RULEABLE=["price_above_agreed","unagreed_fee","fee_above_cap"];
-let state,run=null,plan=[],verdicts=[],opened=new Set(),decided={},busy=false;
+let state,run=null,stream=null,plan=[],verdicts=[],opened=new Set(),decided={},busy=false;
 
 async function api(path,method="GET",body){
   const r=await fetch(path,{method,headers:{"Content-Type":"application/json"},body:body&&JSON.stringify(body)});
@@ -127,20 +139,34 @@ const supplier=()=>state.suppliers.find(s=>s.name===$("supplier").value)||state.
 const doc=id=>supplier().docs.find(d=>d.id===id);
 const squash=t=>t.replace(/\s+/g," ").trim().toLowerCase();
 
-async function load(){
+async function load(name,bill){
   state=await api("/api/state");
   const s=$("supplier"),was=s.value;
   s.replaceChildren(...state.suppliers.map(x=>el("option",{value:x.name,textContent:x.name})));
-  if(was)s.value=was;
-  invoices();
+  if(name||was)s.value=name||was;
+  invoices(bill);
   say(state.ready?"":"No Claude credentials found. Set ANTHROPIC_API_KEY in .env and restart, then you can run a check.");
-  $("run").disabled=!state.ready||busy;
+  buttons();
 }
-function invoices(){
-  const i=$("invoice"),was=i.value,list=supplier().docs.filter(d=>d.kind==="invoice").sort((a,b)=>b.date.localeCompare(a.date));
+const saved=()=>supplier().runs.find(r=>r.invoice_id===$("invoice").value);
+function buttons(){
+  const halted=run&&run.over&&["stopped","failed"].includes(run.status);
+  $("run").textContent=busy?(run?.stopping?"Stopping":"Stop"):halted?"Continue":"Check this invoice";
+  $("run").disabled=!state.ready||!$("invoice").value||(busy&&(!run||run.stopping));
+  $("again").hidden=busy||!halted;$("supplier").disabled=$("invoice").disabled=busy;
+}
+function clear(){
+  stream?.close();stream=run=null;plan=[];verdicts=[];decided={};opened=new Set();busy=false;
+  $("letter").hidden=$("totals").hidden=true;$("log").replaceChildren(el("li",{className:"empty",textContent:"Nothing yet. Start a check to watch it work."}));
+}
+function pick(){  // show the last check of this invoice, finished or not
+  clear();draw();const r=saved();if(r)follow(r.id);buttons();
+}
+function invoices(bill){
+  const i=$("invoice"),was=bill||i.value,list=supplier().docs.filter(d=>d.kind==="invoice").sort((a,b)=>b.date.localeCompare(a.date));
   i.replaceChildren(...list.map(d=>el("option",{value:d.id,textContent:d.id})));
   if(list.some(d=>d.id===was))i.value=was;
-  draw();
+  if(!run)pick();else draw();
 }
 function draw(){
   $("docs").replaceChildren(...supplier().docs.map(d=>el("li",{className:opened.has(d.id)?"read":""},
@@ -149,11 +175,11 @@ function draw(){
   $("rules").replaceChildren(...(rules.length?rules.map(r=>el("div",{className:"rule"},`${r.item} is fine up to ${r.limit}. ${r.reason}`,el("br"),
     el("button",{textContent:"Forget this",onclick:attempt(async()=>{await api("/api/rulings/"+r.id,"DELETE");await load()})})))
     :[el("p",{className:"empty",textContent:"No standing decisions for this supplier."})]));
-  $("title").textContent=$("invoice").value||"No invoice yet";
+  $("title").textContent=$("invoice").value||"No invoice yet";status();
   if(!plan.length){
     const d=doc($("invoice").value);
     $("lines").replaceChildren(d?el("pre",{textContent:d.text,style:"font:13px/1.7 var(--mono);overflow:auto;margin:0"}):"");
-    $("status").textContent=$("supplier").value;$("totals").hidden=true;return;
+    $("totals").hidden=true;return;
   }
   $("lines").replaceChildren(...plan.map(line));
 }
@@ -172,7 +198,7 @@ function finding(v){
   if(v.kind==="ask")return el("div",{className:"finding ask"},el("p",{textContent:v.note}));
   const key=v.line_no+v.claim,box=el("div",{className:"finding dispute"},el("p",{},el("strong",{textContent:`${v.label}: ${v.amount}`})),
     el("p",{className:"work",textContent:v.claim==="duplicate_billing"||v.claim==="unagreed_fee"?v.working:`${v.working} = ${v.amount}`}),proof);
-  if(!run||!run.over)return box;
+  if(!run?.over||run.status!=="done")return box;
   if(key in decided){box.append(el("p",{style:"margin-top:8px",textContent:decided[key]?"You approved this dispute.":"You accepted this charge."}));return box}
   const why=el("input",{type:"text",placeholder:"Reason, if you accept the charge",ariaLabel:"Reason for accepting the charge"});
   const keep=el("input",{type:"checkbox"});
@@ -194,25 +220,45 @@ const on={
   rejected:e=>log([el("b",{textContent:"Blocked"+(e.line_no?` on line ${e.line_no}`:"")}),el("br"),(NAMES[e.claim]?`It claimed: ${NAMES[e.claim].toLowerCase()}. `:"")+e.text],"blocked"),
   review:e=>log(e.refuted?`The reviewer refuted line ${e.line_no}, citing ${e.doc_id}: ${e.reason}`
     :e.ignored?`The reviewer objected to line ${e.line_no} without a real quote, so the objection was ignored.`:`The reviewer agrees on line ${e.line_no}: ${e.reason}`),
-  verdict:e=>{verdicts.push(e);log({dispute:`Proved an overcharge of ${e.amount} on line ${e.line_no}`,clear:`Line ${e.line_no} is correct`,ask:`Line ${e.line_no} needs your answer`}[e.kind]);draw()},
+  verdict:e=>{verdicts=verdicts.filter(v=>v.line_no!==e.line_no||v.claim!==e.claim);verdicts.push(e);
+    log({dispute:`Proved an overcharge of ${e.amount} on line ${e.line_no}`,clear:`Line ${e.line_no} is correct`,ask:`Line ${e.line_no} needs your answer`}[e.kind]);draw()},
+  resumed:e=>{if(e.plan)plan=e.plan.lines;verdicts=e.verdicts;
+    log([el("b",{textContent:"Carrying on"}),el("br"),e.plan?`${plan.length-e.open.length} of ${plan.length} lines were already finished and saved.`:"No line was finished yet."],"kept");draw()},
+  restarted:e=>{plan=[];verdicts=[];log(e.text,"blocked");draw()},
+  interrupted:e=>log(e.text,"kept"),
+  stopped:e=>log(e.text,"kept"),
   warning:e=>log(e.text,"blocked"),
-  failed:e=>{say("The check stopped. "+e.text);end()},
-  done:e=>{end();const t=e.totals;
+  failed:e=>log("The check stopped: "+e.text,"blocked"),
+  done:e=>{const t=e.totals;verdicts=e.verdicts;
     if(!t.subtotal){say("The agent stopped before it had a plan. Run the check again.");return}
-    $("totals").hidden=false;
+    draw();$("totals").hidden=false;
     $("totals").replaceChildren(...[["p",t.pay,"Safe to pay, before tax"],["d",t.dispute,"Overcharged"],["a",t.ask,"Waiting for your answer"]]
       .map(([c,n,w])=>el("div",{className:c},el("b",{textContent:n}),w)));
-    const r=e.stats.rejected;log(`Finished. ${r?`${r} ${r===1?"claim was":"claims were"} blocked on the way.`:"Nothing had to be blocked."}`);offer()},
+    const r=e.stats.rejected;log(`Finished. ${r?`${r} ${r===1?"claim was":"claims were"} blocked on the way.`:"Nothing had to be blocked."}`)},
+  end:e=>{busy=false;run.over=true;run.status=e.status;for(const [n,c,yes] of e.decisions)decided[n+c]=yes;
+    say(e.status==="failed"?"The check could not go on. Finished lines are saved. The reason is in the list on the right.":"");
+    draw();buttons();offer()},
 };
-function end(){run.over=true;busy=false;$("run").disabled=false;$("status").textContent=$("supplier").value;draw()}
+function status(){
+  const left=plan.filter(l=>!verdicts.some(v=>v.line_no===l.line_no)).length;
+  $("status").textContent=busy?(run?.stopping?"Stopping":"Checking now"):run?.over&&run.status!=="done"&&plan.length?`Stopped with ${left} of ${plan.length} lines to go. The rest is saved.`:$("supplier").value;
+}
+function follow(id){
+  stream?.close();run={id,over:false};busy=true;$("log").replaceChildren();buttons();draw();
+  const s=stream=new EventSource(`/api/runs/${id}/events`);  // after a lost connection the browser asks only for what it missed
+  s.onmessage=m=>{if(s!==stream)return;const e=JSON.parse(m.data);if(e.type==="end")s.close();on[e.type]?.(e)};
+  s.onerror=()=>{if(s!==stream)return;$("status").textContent="Recoup is not running. Start it again and this check carries on.";
+    if(s.readyState===2)setTimeout(()=>{if(s===stream){plan=[];verdicts=[];follow(id)}},2000)};
+}
+const fresh=async()=>{clear();busy=true;buttons();
+  try{follow((await api("/api/runs","POST",{supplier:$("supplier").value,invoice_id:$("invoice").value})).run_id)}catch(e){clear();draw();buttons();throw e}};
 $("run").onclick=attempt(async()=>{
-  say("");plan=[];verdicts=[];decided={};opened=new Set();$("letter").hidden=true;$("totals").hidden=true;$("log").replaceChildren();
-  busy=true;$("run").disabled=true;$("status").textContent="Checking now";
-  try{const {run_id}=await api("/api/runs","POST",{supplier:$("supplier").value,invoice_id:$("invoice").value});run={id:run_id,over:false}}
-  catch(e){busy=false;$("run").disabled=false;$("status").textContent="";throw e}
-  draw();const s=new EventSource(`/api/runs/${run.id}/events`);
-  s.onmessage=m=>{const e=JSON.parse(m.data);on[e.type]?.(e);if(e.type==="done"||e.type==="failed")s.close()};
+  say("");
+  if(busy){run.stopping=true;buttons();status();await api(`/api/runs/${run.id}/stop`,"POST");return}
+  if(run&&["stopped","failed"].includes(run.status)){const id=run.id;await api(`/api/runs/${id}/continue`,"POST");plan=[];verdicts=[];follow(id);return}
+  await fresh();
 });
+$("again").onclick=attempt(async()=>{say("");await fresh()});
 function offer(){
   const open=verdicts.filter(v=>v.kind==="dispute"),box=$("letter");
   if(!open.length||open.some(v=>!((v.line_no+v.claim)in decided))||!open.some(v=>decided[v.line_no+v.claim])){box.hidden=true;return}
@@ -238,19 +284,57 @@ function show(id,quote){
   d.text.split("\n").forEach(r=>{const hit=quote&&squash(r).includes(squash(quote));pre.append(hit?el("mark",{textContent:r}):r,"\n")});
   const edit=el("button",{textContent:"Edit"});
   edit.onclick=()=>{const t=el("textarea",{value:d.text,ariaLabel:"Document text"});pre.replaceWith(t);edit.textContent="Save";t.focus();
-    edit.onclick=attempt(async()=>{await api(`/api/suppliers/${encodeURIComponent(supplier().name)}/docs/${id}`,"PUT",{text:t.value});box.close();if(!busy){plan=[];verdicts=[];$("letter").hidden=true}await load()})};
+    edit.onclick=attempt(async()=>{await api(`/api/suppliers/${encodeURIComponent(supplier().name)}/docs/${id}`,"PUT",{text:t.value});box.close();if(!busy)clear();await load()})};
   box.replaceChildren(el("h2",{textContent:`${KIND[d.kind]} ${d.id}`}),pre,el("div",{className:"act"},el("button",{className:"main",textContent:"Close",onclick:()=>box.close()}),edit));
   box.showModal();
 }
-$("add").onclick=()=>{
-  const box=$("dialog"),kind=el("select",{},...Object.entries(KIND).map(([v,t])=>el("option",{value:v,textContent:t}))),id=el("input",{placeholder:"INV-2050"}),text=el("textarea",{}),err=el("p",{role:"alert"});
-  box.replaceChildren(el("h2",{textContent:"Add a document"}),el("label",{},"Kind",kind),el("label",{},"Reference",id),el("label",{},"Text",text),err,
-    el("div",{className:"act"},el("button",{className:"main",textContent:"Add",onclick:async()=>{try{await api(`/api/suppliers/${encodeURIComponent(supplier().name)}/docs`,"POST",{kind:kind.value,doc_id:id.value,text:text.value});box.close();await load()}catch(e){err.textContent=e.message}}}),
+const NEW="A new supplier";
+function addPapers(files){
+  const box=$("dialog"),err=el("p",{role:"alert"}),list=el("ul",{className:"papers"}),items=[];
+  const who=el("select",{},...state.suppliers.map(x=>el("option",{value:x.name,textContent:x.name})),el("option",{value:"",textContent:NEW}));
+  const name=el("input",{placeholder:"Supplier's name",ariaLabel:"Supplier's name"}),input=el("input",{type:"file",multiple:true});
+  const zone=el("label",{className:"drop"},input,"Drop the invoice and its papers here, or click to choose. PDF, Word, pictures or text.");
+  who.value=supplier()?.name||"";name.hidden=!!who.value;who.onchange=()=>{name.hidden=!!who.value;if(!name.hidden)name.focus()};
+  const row=d=>{
+    const kind=el("select",{ariaLabel:"Kind"},...Object.entries(KIND).map(([v,t])=>el("option",{value:v,textContent:t})));kind.value=d.kind;
+    const id=el("input",{value:d.doc_id,ariaLabel:"Reference"}),text=el("textarea",{value:d.text,ariaLabel:"Text of the paper"}),item={kind,id,text};
+    const li=el("li",{},el("b",{textContent:d.name}),kind,id,el("button",{textContent:"Remove",onclick:()=>{li.remove();items.splice(items.indexOf(item),1)}}),
+      d.scanned?el("p",{className:"warn",textContent:"This was a picture, so Claude typed it out. Compare the numbers with the original before you add it."}):null,
+      el("details",{open:!!d.scanned||!d.text},el("summary",{textContent:"What Recoup will read"}),text));
+    item.li=li;items.push(item);list.append(li);
+    if(d.supplier&&!who.value&&!name.value)name.value=d.supplier;
+  };
+  const take=async fs=>{err.textContent="";
+    for(const f of fs){const wait=el("li",{textContent:`Reading ${f.name}`});list.append(wait);
+      try{const r=await fetch("/api/read?name="+encodeURIComponent(f.name),{method:"POST",body:f}),d=await r.json();
+        if(!r.ok)throw new Error(d.detail);
+        if(d.supplier&&!items.length&&!state.suppliers.some(x=>x.name===d.supplier)){who.value="";who.onchange();name.value=d.supplier}
+        else if(d.supplier&&!items.length)who.value=d.supplier,who.onchange();
+        row(d)}
+      catch(e){err.textContent+=e.message+" "}
+      wait.remove()}
+    input.value=""};
+  input.onchange=()=>take([...input.files]);
+  zone.ondragover=e=>{e.preventDefault();zone.classList.add("over")};zone.ondragleave=()=>zone.classList.remove("over");
+  zone.ondrop=e=>{e.preventDefault();e.stopPropagation();zone.classList.remove("over");take([...e.dataTransfer.files])};
+  const save=el("button",{className:"main",textContent:"Add these papers",onclick:async()=>{
+    const to=who.value||name.value.trim(),mine=[...items],bill=mine.find(i=>i.kind.value==="invoice")?.id.value;err.textContent="";
+    if(!to){err.textContent="Give the supplier a name.";return}
+    if(!mine.length){err.textContent="Choose at least one paper.";return}
+    save.disabled=true;
+    try{for(const i of mine){await api(`/api/suppliers/${encodeURIComponent(to)}/docs`,"POST",{kind:i.kind.value,doc_id:i.id.value.trim(),text:i.text.value});i.li.remove();items.splice(items.indexOf(i),1)}
+      box.close();if(busy)await load();else{clear();await load(to,bill)}}
+    catch(e){err.textContent=e.message}save.disabled=false}});
+  box.replaceChildren(el("h2",{textContent:"Add papers"}),el("label",{},"Supplier",who),name,zone,list,err,
+    el("div",{className:"act"},save,el("button",{textContent:"Paste text instead",onclick:()=>row({name:"Pasted text",kind:"invoice",doc_id:"",text:"",supplier:""})}),
     el("button",{textContent:"Cancel",onclick:()=>box.close()})));
-  box.showModal();
-};
-$("reset").onclick=attempt(async()=>{await api("/api/reset","POST");plan=[];verdicts=[];opened=new Set();$("letter").hidden=true;await load()});
-$("supplier").onchange=()=>{plan=[];invoices()};$("invoice").onchange=()=>{plan=[];verdicts=[];$("letter").hidden=true;draw()};
+  box.showModal();if(files)take(files);
+}
+$("add").onclick=()=>addPapers();
+document.ondragover=e=>e.preventDefault();
+document.ondrop=e=>{e.preventDefault();if(!$("dialog").open&&e.dataTransfer.files.length)addPapers([...e.dataTransfer.files])};
+$("reset").onclick=attempt(async()=>{if(busy)throw new Error("Stop the check first.");await api("/api/reset","POST");clear();await load()});
+$("supplier").onchange=()=>{clear();invoices()};$("invoice").onchange=pick;
 load().catch(e=>say(e.message));
 </script>
 </body>

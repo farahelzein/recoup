@@ -41,7 +41,8 @@ class RecallRulings(BaseModel):
 
 class PlanLine(BaseModel):
     line_no: int
-    item: str = Field(description="Item code, or the fee's name, exactly as written in the row. Prefer the code.")
+    item: str = Field(description="Item code, or the fee's name, exactly as written in the row. Prefer the code. If there "
+                      "is no code, use the part of the name that the other papers also use, long enough to fit only this row.")
     kind: str = Field(description="'goods' or 'fee'")
     quote: str = Field(description="The whole invoice row, copied exactly")
     checks: list[str] = Field(description="What you will check for this line, in a few words each")
@@ -140,7 +141,7 @@ class Audit:
                 for _ in range(3):  # an agent that ends without calling finish is sent back to the open lines
                     if self.done:
                         break
-                    self.engine.run(self._job(), self._call, self._replied)
+                    self.engine.run(self._job(), self._call, self._replied, lambda: self.done)
             except ModelStopped as stop:
                 self.emit("warning", {"text": str(stop)})
             self._close_open_lines()
