@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from contextlib import suppress
 from pathlib import Path
 from typing import Callable
 
@@ -80,7 +81,8 @@ class Engine:
             finally:
                 self.process.kill()
                 self.process.wait()
-                self.process.stdin.close()
+                with suppress(OSError):  # an answer it never took is still waiting in the pipe
+                    self.process.stdin.close()
                 self.process.stdout.close()
 
     def stop(self) -> None:

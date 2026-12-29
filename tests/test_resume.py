@@ -73,7 +73,8 @@ def test_the_agent_process_is_killed(when, moment, papers, tmp_path):
     assert any(e["type"] == "resumed" for e in events)
 
 
-def test_stop_and_continue(papers, tmp_path):
+@pytest.mark.parametrize("gone", (False, True))  # True: the process is fully gone before its answer is sent, as often on Windows
+def test_stop_and_continue(gone, papers, tmp_path):
     claude, run = model(), Run.create(tmp_path / "runs", papers.supplier, "INV-2041")
     emit = run.emit
 
@@ -81,6 +82,8 @@ def test_stop_and_continue(papers, tmp_path):
         emit(kind, data)
         if kind == "verdict" and data["line_no"] == 3:
             run.stop()
+            if gone:
+                run.audit.engine.process.wait()
 
     run.emit = stop_at_the_third_line
     run.begin()
