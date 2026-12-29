@@ -1,6 +1,8 @@
 """Supplier paperwork, loaded as plain text so every quote can be checked against it."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -74,6 +76,11 @@ class Library:
                 continue
             docs.append(Document(ident, kind, read_text(path)))
         return cls(folder.name, docs)
+
+    def fingerprint(self, *extra: str) -> str:
+        """Changes when any paper does."""
+        everything = json.dumps([*extra, *sorted((d.id, d.kind, d.text) for d in self.docs.values())])
+        return hashlib.sha256(everything.encode()).hexdigest()
 
     def get(self, doc_id: str) -> Document | None:
         return self.docs.get(doc_id)

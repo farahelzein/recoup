@@ -1,4 +1,4 @@
-"""The agent loop: plan, investigate, submit claims, get rejected, correct, finish."""
+"""The investigator: its tools, its second opinion and its saved progress. Omega runs the loop (see engine/)."""
 from __future__ import annotations
 
 import json
@@ -9,10 +9,11 @@ from typing import Any, Callable
 from pydantic import BaseModel, Field, ValidationError
 
 from .documents import Library, squash
+from .engine import Engine
 from .gate import CLAIMS, ROLES, Fact, Gate, Rejected, Verdict
 from .llm import ModelStopped
 from .prompts import INVESTIGATOR, REVIEWER
-from .tracing import Tracing
+from .tracing import Tracing, write
 
 MAX_STEPS = 60
 
@@ -111,7 +112,7 @@ REVIEW_SCHEMA = {
 
 @dataclass
 class Audit:
-    """One invoice under review. `model` is any callable with the signature of llm.Claude.__call__."""
+    """One invoice under review. `model` is an llm.Claude, or a stand-in with the same few attributes in tests."""
     library: Library
     invoice_id: str
     rulings: list[dict]
@@ -120,51 +121,107 @@ class Audit:
     emit: Callable[[str, dict], None] = lambda kind, data: None
     enforce: bool = True  # False measures what the same agent would have said without the gate
     gate: Gate = field(init=False)
+    engine: Engine = field(init=False)
     stats: dict = field(init=False)
     done: bool = field(init=False, default=False)
 
     def __post_init__(self):
         self.gate = Gate(self.library, self.rulings)
+        self.engine = Engine(self.tracing.folder)
         self.stats = {"steps": 0, "rejected": 0, "refuted": 0, "amount_corrected": 0}
+        self.kept: list[dict] = []  # verdicts from before an interruption
 
     def run(self) -> "Audit":
+        """Run the audit, or carry on with it if this folder holds an unfinished one."""
+        resumed = self._restore()
         with self.tracing.span("audit_invoice", "AGENT", input=f"{self.library.supplier} / {self.invoice_id}") as span:
-            messages: list = [{"role": "user", "content": f"Audit invoice {self.invoice_id} from {self.library.supplier}."}]
+            span.set("recoup.resumed", resumed)
             try:
-                while not self.done and self.stats["steps"] < MAX_STEPS:
-                    self.stats["steps"] += 1
-                    reply = self.model("investigate", INVESTIGATOR, messages, tools=tool_specs())
-                    messages.append({"role": "assistant", "content": reply.content})
-                    calls = [b for b in reply.content if b.type == "tool_use"]
-                    if calls:
-                        messages.append({"role": "user", "content": [self._call(c) for c in calls]})
-                    elif not self.done:
-                        messages.append({"role": "user", "content": "The audit is still open. Give every line a verdict, then "
-                                                                    "call finish."})
+                for _ in range(3):  # an agent that ends without calling finish is sent back to the open lines
+                    if self.done:
+                        break
+                    self.engine.run(self._job(), self._call, self._replied)
             except ModelStopped as stop:
                 self.emit("warning", {"text": str(stop)})
             self._close_open_lines()
+            self._save()
             span.output(self.result())
         return self
 
-    def _call(self, call) -> dict:
-        with self.tracing.span(call.name, "TOOL", input=call.input) as span:
+    def stop(self) -> None:
+        self.engine.stop()
+
+    def _job(self) -> dict:
+        task = f"Audit invoice {self.invoice_id} from {self.library.supplier}."
+        if self.gate.plan:
+            task += (f" It is partly done. The plan is accepted and these verdicts are recorded: {self._progress()}. These lines are "
+                     f"still open: {self.gate.missing()}. Give each one a verdict, opening any document you want to quote, then "
+                     "call finish.")
+        return {"task": task, "instructions": INVESTIGATOR, "tools": tool_specs(), "model": self.model.model,
+                "effort": self.model.effort, "baseUrl": self.model.base_url}
+
+    def _replied(self, reply: dict) -> None:
+        """Omega made one call to Claude."""
+        with self.tracing.span("investigate", "LLM", input=reply["input"], ago_ms=reply["ms"]) as span:
+            span.llm(self.model.model, reply["name"], reply["usage"], [{"text": reply["text"]}, *reply["calls"]])
+        self.stats["steps"] += 1
+        if reply["declined"]:
+            raise ModelStopped(f"The model stopped early ({reply['declined']}).")
+        if self.stats["steps"] > MAX_STEPS:
+            raise ModelStopped(f"The audit reached its limit of {MAX_STEPS} steps.")
+
+    def _call(self, call: dict) -> str:
+        """Omega's agent called a tool. Its answer, and what it changed, are saved before Omega hears back."""
+        name, given = call["name"], call["input"]
+        with self.tracing.span(name, "TOOL", input=given) as span:
             try:
-                args = TOOLS[call.name].model_validate(call.input)
-                text, failed = getattr(self, f"_{call.name}")(args), False
-            except KeyError:
-                text, failed = f"There is no tool called {call.name}.", True
+                text = self._already(name, given) or getattr(self, f"_{name}")(TOOLS[name].model_validate(given))
             except ValidationError as e:
-                text, failed = f"Invalid input: {e.errors(include_url=False, include_input=False)}", True
+                text = f"Invalid input: {e.errors(include_url=False, include_input=False)}"
             except Rejected as e:
                 self.stats["rejected"] += 1
                 span.guardrail("proof_gate", False, e.rule)
-                line = call.input.get("line_no")
-                self.emit("rejected", {"tool": call.name, "rule": e.rule, "text": str(e), "line_no": line,
-                                       "claim": call.input.get("claim", "")})
-                text, failed = f"REJECTED by the proof gate ({e.rule}): {e}", True
+                self.emit("rejected", {"tool": name, "rule": e.rule, "text": str(e), "line_no": given.get("line_no"),
+                                       "claim": given.get("claim", "")})
+                text = f"REJECTED by the proof gate ({e.rule}): {e}"
             span.output(text)
-        return {"type": "tool_result", "tool_use_id": call.id, "content": text, "is_error": failed}
+        self._save()
+        return text
+
+    # ---- stopping and carrying on -----------------------------------------------------------
+
+    def _save(self) -> None:
+        write(self.tracing.folder / "audit.json", {"papers": self.library.fingerprint(self.invoice_id), "done": self.done,
+                                                   "stats": self.stats, "gate": self.gate.state()})
+
+    def _restore(self) -> bool:
+        path = self.tracing.folder / "audit.json"
+        if not path.exists():
+            return False
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if saved["papers"] != self.library.fingerprint(self.invoice_id):
+            path.unlink()
+            (self.tracing.folder / "omega.json").unlink(missing_ok=True)
+            self.emit("restarted", {"text": "The paperwork changed since this check was stopped, so it starts again."})
+            return False
+        self.gate.restore(saved["gate"])
+        self.stats, self.done = saved["stats"], saved["done"]
+        self.kept = [self.describe(v) for v in self.gate.verdicts]
+        self.emit("resumed", {"plan": self._plan() if self.gate.plan else None, "verdicts": self.kept,
+                              "open": self.gate.missing() if self.gate.plan else []})
+        return True
+
+    def _already(self, name: str, given: dict) -> str:
+        """Omega repeats the turn that was cut off. If its work had been saved, say so instead of rejecting it."""
+        if name == "set_plan" and self.kept:
+            return f"The plan was accepted before the interruption, and these verdicts are recorded: {self._progress()}."
+        kind = {"dispute": "dispute", "clear_line": "clear", "ask_owner": "ask"}.get(name)
+        if any((v["line_no"], v["kind"], v["claim"]) == (given.get("line_no"), kind, given.get("claim", "")) for v in self.kept):
+            return f"Line {given['line_no']} was recorded before the interruption. Go on with the open lines: {self.gate.missing()}."
+        return ""
+
+    def _progress(self) -> str:
+        return "; ".join(f"line {v.line_no} {v.kind} {v.claim}".strip() for v in self.gate.verdicts) or "none"
 
     # ---- tools ------------------------------------------------------------------------------
 
@@ -192,10 +249,13 @@ class Audit:
 
     def _set_plan(self, a: SetPlan) -> str:
         plan = self.gate.set_plan(self.invoice_id, [l.model_dump() for l in a.lines], a.subtotal_quote)
-        self.emit("plan", {"lines": [{"line_no": l.line_no, "item": l.item, "quote": l.quote, "total": str(l.total),
-                                      "checks": l.checks} for l in plan.lines.values()],
-                           "subtotal": str(plan.subtotal), "gap": str(plan.gap)})
+        self.emit("plan", self._plan())
         return f"Plan accepted. {len(plan.lines)} lines add up to {plan.subtotal - plan.gap}."
+
+    def _plan(self) -> dict:
+        plan = self.gate.plan
+        return {"lines": [{"line_no": l.line_no, "item": l.item, "quote": l.quote, "total": str(l.total), "checks": l.checks}
+                          for l in plan.lines.values()], "subtotal": str(plan.subtotal), "gap": str(plan.gap)}
 
     def _dispute(self, a: Dispute) -> str:
         facts = [Fact(**f.model_dump()) for f in a.facts]

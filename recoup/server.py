@@ -6,7 +6,6 @@ import os
 import re
 import smtplib
 import threading
-import uuid
 from decimal import Decimal
 from email.message import EmailMessage
 from pathlib import Path
@@ -16,10 +15,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import letters, sample
-from .agent import Audit
 from .documents import KINDS, Library
 from .gate import RULEABLE
 from .memory import Memory
+from .runs import TRIES, Run
 from .scores import score_letter
 from .tracing import Tracing
 
@@ -55,30 +54,6 @@ class SendIn(BaseModel):
     body: str
 
 
-class Run:
-    def __init__(self, run_id: str, supplier: str, invoice_id: str):
-        self.id, self.supplier, self.invoice_id = run_id, supplier, invoice_id
-        self.events: list[dict] = []
-        self.changed = threading.Condition()
-        self.finished = False
-        self.result: dict = {}
-        self.library: Library | None = None
-        self.decisions: dict[tuple[int, str], bool] = {}
-
-    def emit(self, kind: str, data: dict) -> None:
-        with self.changed:
-            self.events.append({"type": kind, **data})
-            self.changed.notify_all()
-
-    def close(self) -> None:
-        with self.changed:
-            self.finished = True
-            self.changed.notify_all()
-
-    def approved(self) -> list[dict]:
-        return [v for v in self.result["verdicts"] if self.decisions.get((v["line_no"], v["claim"]))]
-
-
 def claude(tracing: Tracing):
     from .llm import Claude
 
@@ -90,7 +65,7 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
     papers, runs_dir, outbox = home / "suppliers", home / "runs", home / "outbox"
     papers.mkdir(parents=True, exist_ok=True)
     memory = Memory(home / "memory.db")
-    runs: dict[str, Run] = {}
+    runs = {r.id: r for r in Run.load_all(runs_dir)}
     if not any(papers.iterdir()):
         sample.reset(papers)
 
@@ -111,6 +86,17 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
             raise HTTPException(404, "There is no such run.")
         return runs[run_id]
 
+    def work(run: Run) -> None:
+        library = Library.load(folder(run.supplier))
+        run.begin()
+        threading.Thread(target=run.check, args=(library, memory.rulings(run.supplier), make_model), daemon=True).start()
+
+    def latest(supplier: str, library: Library) -> list[dict]:
+        """The newest check of each invoice, unless the paperwork has changed since."""
+        newest = {r.invoice_id: r for r in runs.values() if r.supplier == supplier}
+        return [{"id": r.id, "invoice_id": r.invoice_id, "status": r.status} for r in newest.values()
+                if library.get(r.invoice_id) and r.papers == library.fingerprint(r.invoice_id)]
+
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html")
@@ -121,7 +107,7 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         for p in sorted(papers.iterdir()):
             if p.is_dir():
                 lib = Library.load(p)
-                suppliers.append({"name": p.name, "rulings": memory.rulings(p.name), "docs": [
+                suppliers.append({"name": p.name, "rulings": memory.rulings(p.name), "runs": latest(p.name, lib), "docs": [
                     {"id": d.id, "kind": d.kind, "text": d.text, "date": str(d.effective or "")} for d in lib.docs.values()]})
         return {"suppliers": suppliers, "ready": make_model is not claude or credentials(),
                 "future_agi": bool(os.getenv("FI_API_KEY") and os.getenv("FI_SECRET_KEY"))}
@@ -162,25 +148,25 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         doc = library.get(body.invoice_id)
         if not doc or doc.kind != "invoice":
             raise HTTPException(404, "There is no such invoice.")
-        run = Run(uuid.uuid4().hex[:10], body.supplier, body.invoice_id)
-        run.library, runs[run.id] = library, run
+        if any(r.status in ("working", "stopping") and (r.supplier, r.invoice_id) == (body.supplier, body.invoice_id) for r in runs.values()):
+            raise HTTPException(409, "This invoice is being checked already.")
+        run = Run.create(runs_dir, body.supplier, body.invoice_id)
+        runs[run.id] = run
+        work(run)
+        return {"run_id": run.id}
 
-        def work():
-            tracing = None
-            try:
-                tracing = Tracing(runs_dir / run.id)
-                audit = Audit(library, body.invoice_id, memory.rulings(body.supplier), make_model(tracing), tracing, run.emit)
-                run.result = audit.run().result()
-                (runs_dir / run.id / "result.json").write_text(json.dumps(run.result, indent=1), encoding="utf-8")
-                run.emit("done", run.result)
-            except Exception as e:  # shown to the owner, because a silent failure would look like a clean invoice
-                run.emit("failed", {"text": f"{type(e).__name__}: {e}"})
-            finally:
-                run.close()
-                if tracing:
-                    tracing.close()
+    @app.post("/api/runs/{run_id}/stop")
+    def stop(run_id: str):
+        run_of(run_id).stop()
+        return {"ok": True}
 
-        threading.Thread(target=work, daemon=True).start()
+    @app.post("/api/runs/{run_id}/continue")
+    def carry_on(run_id: str):
+        run = run_of(run_id)
+        if run.status not in ("stopped", "failed"):
+            raise HTTPException(409, "This check is not waiting to be continued.")
+        run.tries = 0
+        work(run)
         return {"run_id": run.id}
 
     @app.get("/api/runs/{run_id}/events")
@@ -188,16 +174,19 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         run = run_of(run_id)
 
         def stream():
-            sent = 0
+            last = request.headers.get("last-event-id", "")  # a browser that lost the connection says where it was
+            sent = int(last) if last.isdigit() else 0
             while True:
                 with run.changed:
-                    if len(run.events) == sent and not run.finished:
+                    if len(run.events) <= sent and not run.over:
                         run.changed.wait(15)
-                    batch, finished = run.events[sent:], run.finished
+                    batch, over = run.events[sent:], run.over
                 for e in batch:
-                    yield f"data: {json.dumps(e)}\n\n"
-                sent += len(batch)
-                if finished and sent == len(run.events):
+                    sent += 1
+                    yield f"id: {sent}\ndata: {json.dumps(e)}\n\n"
+                if over and sent >= len(run.events):
+                    decisions = [[n, c, yes] for (n, c), yes in run.decisions.items()]
+                    yield f"data: {json.dumps({'type': 'end', 'status': run.status, 'decisions': decisions})}\n\n"
                     return
                 if not batch:
                     yield ": waiting\n\n"
@@ -212,6 +201,7 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         if not v:
             raise HTTPException(404, "There is no such finding.")
         run.decisions[(body.line_no, body.claim)] = body.approve
+        run.save()
         ruling = None
         if not body.approve and body.remember:
             if body.claim not in RULEABLE:
@@ -230,12 +220,12 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         approved = run.approved()
         if not approved:
             raise HTTPException(400, "You have not approved any finding, so there is nothing to send.")
-        tracing = Tracing(runs_dir / run.id)
+        library, tracing = Library.load(folder(run.supplier)), Tracing(run.folder)
         try:
-            out = letters.draft(run.library, run.invoice_id, approved, make_model(tracing), tracing, score_letter)
+            out = letters.draft(library, run.invoice_id, approved, make_model(tracing), tracing, score_letter)
         finally:
             tracing.close()
-        return {**out, "to": letters.contact(run.library), "subject": f"Invoice {run.invoice_id}: request for a credit note"}
+        return {**out, "to": letters.contact(library), "subject": f"Invoice {run.invoice_id}: request for a credit note"}
 
     @app.post("/api/runs/{run_id}/send")
     def send(run_id: str, body: SendIn):
@@ -259,12 +249,17 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         path.write_bytes(bytes(msg))
         return {"sent": False, "text": f"Saved to {path}. No mail server is set up, so nothing was sent."}
 
+    for run in runs.values():  # Recoup was closed, or crashed, in the middle of these: finish the job
+        if run.status in ("working", "stopping"):
+            if run.status == "working" and run.tries < TRIES and (make_model is not claude or credentials()) \
+                    and (papers / run.supplier).is_dir():
+                run.emit("interrupted", {"text": "Recoup was closed halfway. It is picking up from its last saved step."})
+                work(run)
+            else:
+                run.status = "stopped"
+                run.save()
     return app
 
 
 def credentials() -> bool:
-    """True when the Anthropic SDK can find a key or a signed-in profile."""
-    if os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"):
-        return True
-    homes = [Path.home() / ".config", Path(os.getenv("APPDATA", Path.home()))]
-    return any((h / name).is_dir() for h in homes for name in ("anthropic", "Anthropic"))
+    return bool(os.getenv("ANTHROPIC_API_KEY"))

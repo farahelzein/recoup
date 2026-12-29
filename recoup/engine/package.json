@@ -1,0 +1,7 @@
+{
+  "name": "recoup-engine",
+  "private": true,
+  "type": "module",
+  "description": "Runs Recoup's investigator as an Omega agent",
+  "dependencies": { "@future-agi/omega-core": "1.16.0" }
+}

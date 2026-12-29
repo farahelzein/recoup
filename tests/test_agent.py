@@ -66,16 +66,7 @@ def test_grounded_refutation_sends_the_line_to_the_owner(tmp_path):
 
 
 def test_a_run_that_dies_never_pays_unchecked_lines(tmp_path):
-    from recoup.llm import ModelStopped
-    c = case("clean")
-    model = Scripted(c)
-
-    def dies(name, system, messages, **kw):
-        if len(model.turns) == 2:
-            raise ModelStopped("refusal")
-        return model(name, system, messages, **kw)
-
-    a = Audit(library(c), c.invoice, [], dies, Tracing(tmp_path)).run()
+    a, _, _ = audit(case("clean"), tmp_path, refuse_with=2)
     t = a.result()["totals"]
     assert not a.done and t["ask"] == "366.00" and t["pay"] == "528.00"
 
@@ -148,4 +139,4 @@ def test_without_the_gate_the_agent_is_not_told_which_claims_failed(tmp_path):
     a, _, model = audit(c, tmp_path, enforce=False, first=[wrong, wrong])
     assert disputed(a.result()) == {(1, "price_above_agreed"): "52.00"}
     assert len([v for v in a.result()["verdicts"] if v["kind"] == "dispute"]) == 1
-    assert "not verified" not in str(model.seen)
+    assert "not verified" not in str(model.requests)

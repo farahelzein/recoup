@@ -7,7 +7,7 @@ document that could prove it wrong, and the arithmetic, which only this file per
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from .documents import Document, Library, money, numbers, squash
@@ -129,6 +129,22 @@ class Gate:
         self.refuted: set[tuple[int, str]] = set()
         self._gap_seen = False
         self._nudged: set = set()
+
+    # ---- saving, so an interrupted audit keeps every finished line ----------------------------
+
+    def state(self) -> dict:
+        plan = self.plan and asdict(self.plan) | {"lines": [asdict(line) for line in self.plan.lines.values()]}
+        return {"opened": sorted(self.opened), "plan": plan, "verdicts": [asdict(v) for v in self.verdicts],
+                "refuted": sorted(self.refuted), "nudged": sorted(self._nudged), "gap_seen": self._gap_seen}
+
+    def restore(self, saved: dict) -> None:
+        if p := saved["plan"]:
+            lines = {x["line_no"]: Line(**x | {"total": Decimal(x["total"])}) for x in p["lines"]}
+            self.plan = Plan(p["invoice_id"], lines, Decimal(p["subtotal"]), Decimal(p["gap"]))
+        self.verdicts = [Verdict(**v | {"amount": Decimal(v["amount"]), "facts": [Fact(**f) for f in v["facts"]]})
+                         for v in saved["verdicts"]]
+        self.opened, self._nudged = set(saved["opened"]), set(saved["nudged"])
+        self.refuted, self._gap_seen = {tuple(x) for x in saved["refuted"]}, saved["gap_seen"]
 
     # ---- plan -------------------------------------------------------------------------------
 

@@ -1,6 +1,5 @@
 """The whole owner flow over HTTP, with a stand-in model."""
 import json
-import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,12 +21,9 @@ def client(tmp_path):
 
 def run(client):
     rid = client.post("/api/runs", json={"supplier": sample.SUPPLIER, "invoice_id": "INV-2041"}).json()["run_id"]
-    for _ in range(100):
-        events = [json.loads(l[6:]) for l in client.get(f"/api/runs/{rid}/events").text.splitlines() if l.startswith("data: ")]
-        if events and events[-1]["type"] in ("done", "failed"):
-            return rid, events
-        time.sleep(0.05)
-    raise AssertionError("the run did not finish")
+    events = [json.loads(l[6:]) for l in client.get(f"/api/runs/{rid}/events").text.splitlines() if l.startswith("data: ")]
+    assert events[-1]["type"] == "end"
+    return rid, events[:-1]
 
 
 def test_sample_invoice_end_to_end(client):

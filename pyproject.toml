@@ -11,6 +11,7 @@ dependencies = [
   "uvicorn>=0.30",
   "pypdf>=5",
   "python-dotenv>=1.0",
+  "nodejs-wheel>=24.11,<25",  # Node, which Omega runs on, without a separate install
   "fi-instrumentation-otel>=1.5",
   "ai-evaluation>=1.1",
   "litellm<1.80.5",  # later ones need openai 2, which ai-evaluation rules out, and pip tries builds that need Rust on Windows
@@ -24,10 +25,11 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["recoup", "evals"]
+packages = ["recoup", "recoup.engine", "evals"]
 
 [tool.setuptools.package-data]
 recoup = ["static/*"]
+"recoup.engine" = ["run.mjs", "package.json", "package-lock.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
