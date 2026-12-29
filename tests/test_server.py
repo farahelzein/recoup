@@ -81,7 +81,14 @@ def test_a_check_cut_off_by_closing_recoup_finishes_after_it_is_opened_again(tmp
     rid = first.post("/api/runs", json={"supplier": sample.SUPPLIER, "invoice_id": "INV-2041"}).json()["run_id"]
     while len(slow.requests) < 6:
         time.sleep(0.02)
-    shutil.copytree(tmp_path, tmp_path / "later")  # the disk, as a power cut at this moment would leave it
+    for left in range(9, -1, -1):  # the disk, as a power cut at this moment would leave it
+        try:
+            shutil.copytree(tmp_path, tmp_path / "later")
+            break
+        except shutil.Error:  # Omega renewed its lock file during the copy, so this copy is not one moment. Take another.
+            shutil.rmtree(tmp_path / "later")
+            if not left:
+                raise
     hold.set()
     second = TestClient(create_app(tmp_path / "later", make_model=lambda tracing: Scripted(demo_case(sample.documents()))))
     events = [json.loads(l[6:]) for l in second.get(f"/api/runs/{rid}/events").text.splitlines() if l.startswith("data: ")]
