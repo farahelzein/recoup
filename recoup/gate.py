@@ -7,10 +7,10 @@ document that could prove it wrong, and the arithmetic, which only this file per
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from .documents import Document, Library, money, numbers, squash
+from .documents import Document, Library, money, number, numbers, squash
 
 CENT = Decimal("0.01")
 TERMS = ("contract", "amendment")
@@ -63,7 +63,7 @@ class Fact:
 
     @property
     def number(self) -> Decimal:
-        return Decimal(self.value.replace(",", "").lstrip("$€£").rstrip("%").strip())
+        return number(self.value)
 
 
 @dataclass
@@ -107,16 +107,27 @@ def cents(x: Decimal) -> Decimal:
     return x.quantize(CENT, ROUND_HALF_UP)
 
 
+_COLUMN = re.compile(r"\b(ordered|accepted|received|delivered|supplied|shipped|dispatched|outstanding|short|rejected|damaged|"
+                     r"back ?order(?:ed)?|quantity|qty|weight|price|rate|amount|value|hsn)\b", re.I)
+
+
 def delivered(doc: Document, row: str) -> Decimal | None:
     """The delivered quantity in a delivery-note row, using the column headings when there are several numbers."""
     vals = [Decimal(n) for n in numbers(row)]
     for header in doc.rows:
-        cols = re.findall(r"\b(ordered|delivered|received|outstanding|back ?order(?:ed)?)\b", header, re.I)
-        names = [c.casefold() for c in cols]
-        hit = next((i for i, c in enumerate(names) if c in ("delivered", "received")), None)
-        if len(names) > 1 and hit is not None and len(vals) >= len(names):
-            return vals[-len(names):][hit]
+        names = [c.casefold() for c in _COLUMN.findall(header)]
+        arrived = ("accepted", "received", "delivered", "supplied", "shipped", "dispatched")
+        if any(n in arrived for n in names):  # "Delivered qty" is one column
+            names = [n for n in names if n not in ("qty", "quantity")]
+        hit = next((names.index(n) for n in (*arrived, "quantity", "qty") if n in names), None)
+        if len(names) > 1 and hit is not None and not numbers(header):
+            return vals[-len(names):][hit] if len(vals) >= len(names) else None
     return vals[-1] if vals else None
+
+
+_INVOICE_COLUMN = re.compile(r"\b(?:(?:taxable|net|gross|total|line|tax|vat|gst|cgst|sgst|igst|disc(?:ount)?) )?"
+                             r"(qty|quantity|hours|units|price|rate|cost|hsn|sac|disc(?:ount)?|vat|tax|gst|cgst|sgst|igst|"
+                             r"taxable|net|gross|amount|total|value)\b", re.I)
 
 
 class Gate:
@@ -130,6 +141,22 @@ class Gate:
         self._gap_seen = False
         self._nudged: set = set()
 
+    # ---- saving, so an interrupted audit keeps every finished line ----------------------------
+
+    def state(self) -> dict:
+        plan = self.plan and asdict(self.plan) | {"lines": [asdict(line) for line in self.plan.lines.values()]}
+        return {"opened": sorted(self.opened), "plan": plan, "verdicts": [asdict(v) for v in self.verdicts],
+                "refuted": sorted(self.refuted), "nudged": sorted(self._nudged), "gap_seen": self._gap_seen}
+
+    def restore(self, saved: dict) -> None:
+        if p := saved["plan"]:
+            lines = {x["line_no"]: Line(**x | {"total": Decimal(x["total"])}) for x in p["lines"]}
+            self.plan = Plan(p["invoice_id"], lines, Decimal(p["subtotal"]), Decimal(p["gap"]))
+        self.verdicts = [Verdict(**v | {"amount": Decimal(v["amount"]), "facts": [Fact(**f) for f in v["facts"]]})
+                         for v in saved["verdicts"]]
+        self.opened, self._nudged = set(saved["opened"]), set(saved["nudged"])
+        self.refuted, self._gap_seen = {tuple(x) for x in saved["refuted"]}, saved["gap_seen"]
+
     # ---- plan -------------------------------------------------------------------------------
 
     def set_plan(self, invoice_id: str, lines: list[dict], subtotal_quote: str) -> Plan:
@@ -139,22 +166,27 @@ class Gate:
             raise Rejected("unread", f"Open {invoice_id} before planning.")
         parsed: dict[int, Line] = {}
         used: list[str] = []
+        self._row(inv, subtotal_quote, "subtotal")
+        if not re.search(r"total|net|sum|due|taxable", subtotal_quote, re.I) or not inv.amounts(subtotal_quote):
+            raise Rejected("plan", "subtotal_quote must be the invoice's own subtotal row, including its amount.")
+        subtotal = inv.amounts(subtotal_quote)[-1]
+        total_of = self._total_column(inv, [raw["quote"] for raw in lines], subtotal)
         for raw in lines:
             row = self._row(inv, raw["quote"], "line")
-            amounts = money(raw["quote"])
-            if not amounts or raw["line_no"] in parsed or squash(raw["quote"]) in used:
+            here = sum(squash(raw["quote"]) in squash(r) for r in inv.rows)
+            if total_of(raw["quote"]) is None or raw["line_no"] in parsed or used.count(squash(raw["quote"])) >= here:
                 raise Rejected("plan", f"Line {raw['line_no']} is repeated or has no amount. Quote each row once, in full.")
             if squash(raw["item"]) not in squash(row):
                 raise Rejected("plan", f"Item '{raw['item']}' is not in the row you quoted.")
+            twins = [r for r in inv.rows_with(raw["item"]) if squash(r) != squash(row) and inv.amounts(r)]
+            if twins and not re.search(r"\d", raw["item"]):
+                raise Rejected("plan", f"Item '{raw['item']}' also fits \"{twins[0].strip()}\". Use more of the name.")
             is_fee = raw.get("kind") == "fee"
             if is_fee and any(d.mentions(raw["item"]) for d in self.lib.of_kind("delivery_note", "purchase_order")):
                 raise Rejected("plan", f"'{raw['item']}' was ordered or delivered, so line {raw['line_no']} is goods, not a fee.")
             used.append(squash(raw["quote"]))
-            parsed[raw["line_no"]] = Line(raw["line_no"], raw["item"], raw["quote"], raw.get("checks", []), amounts[-1], is_fee)
-        self._row(inv, subtotal_quote, "subtotal")
-        if "total" not in subtotal_quote.casefold() or not money(subtotal_quote):
-            raise Rejected("plan", "subtotal_quote must be the invoice's own subtotal row, including its amount.")
-        subtotal = money(subtotal_quote)[-1]
+            parsed[raw["line_no"]] = Line(raw["line_no"], raw["item"], raw["quote"], raw.get("checks", []), total_of(raw["quote"]),
+                                          is_fee)
         gap = subtotal - sum((l.total for l in parsed.values()), Decimal(0))
         if gap and not self._gap_seen:
             self._gap_seen = True
@@ -165,6 +197,14 @@ class Gate:
             raise Rejected("plan", "Verdicts are already recorded, so the plan cannot change now.")
         self.plan = Plan(invoice_id, parsed, subtotal, gap)
         return self.plan
+
+    def _total_column(self, inv: Document, quotes: list[str], subtotal: Decimal):
+        """Which amount in each row is the line total. With tax columns it is not the last one, so use the one that adds up."""
+        rows = [inv.amounts(q) for q in quotes]
+        for back in range(1, max(map(len, rows), default=0) + 1):
+            if all(len(r) >= back for r in rows) and sum(r[-back] for r in rows) == subtotal:
+                return lambda q: inv.amounts(q)[-back]
+        return lambda q: next(iter(inv.amounts(q)[-1:]), None)
 
     # ---- disputes ---------------------------------------------------------------------------
 
@@ -221,6 +261,9 @@ class Gate:
         if other.id == inv.id:
             raise Rejected("evidence", "earlier_total must come from a different invoice.")
         shared = inv.order_refs & other.order_refs
+        if not inv.order_refs or not other.order_refs:
+            raise Rejected("evidence", f"{inv.id if other.order_refs else other.id} names no order, so nothing proves that both bill the "
+                                       "same one. Ask the owner.")
         if not shared:
             raise Rejected("evidence", f"{inv.id} and {other.id} are for different orders, so this is a repeat purchase and "
                                        "not a duplicate.")
@@ -234,7 +277,19 @@ class Gate:
     def _math_error(self, line: Line, f) -> tuple[Decimal, str]:
         qty, price, total = f["billed_qty"][0].number, f["billed_price"][0].number, self._line_total(line, f)
         self._columns(line, f)
-        return total - qty * price, f"{total} billed - {qty} x {price}"
+        extra, rest = total - qty * price, [Decimal(n) for n in numbers(line.quote)]
+        rest.remove(total)
+        if any(cents(a * b) == total for i, a in enumerate(rest) for b in rest[i + 1:]):
+            raise Rejected("arithmetic", "The row does add up. Read its columns again.")
+        for used in (qty, price):
+            if used in rest:
+                rest.remove(used)
+        if any(cents(extra) in (r, cents(qty * price * r / 100)) for r in rest):
+            raise Rejected("arithmetic", f"The {cents(extra)} on top of {qty} x {price} is another column of the row, such as tax. Read the "
+                                         "headings, or ask the owner.")
+        if not self._heading(self.lib.get(self.plan.invoice_id)):
+            raise Rejected("arithmetic", "This invoice has no headings that show which number is the quantity. Ask the owner.")
+        return extra, f"{total} billed - {qty} x {price}"
 
     def _unagreed_fee(self, line: Line, f) -> tuple[Decimal, str]:
         quoted = " ".join(squash(x.quote) for x in f["terms"])
@@ -345,8 +400,7 @@ class Gate:
                 continue
             if line.is_fee or not claims & {"price_above_agreed", "short_delivery", "missed_volume_discount", "math_error"}:
                 continue
-            inv = self.lib.get(self.plan.invoice_id)
-            notes = [(d, r) for d in self.lib.of_kind("delivery_note") if d.order_refs & inv.order_refs
+            notes = [(d, r) for d in self.lib.of_kind("delivery_note") if self._same_order(d) is not False
                      for r in d.rows_with(line.item)]
             if not notes:
                 rest = line.total - sum((v.amount for v in mine), Decimal(0))
@@ -376,7 +430,7 @@ class Gate:
                                              if delivered(d, r) is not None]))
         if "price_above_agreed" not in claims:
             tries += [("price_above_agreed", [Fact("agreed_price", d.id, r, str(m))])
-                      for d in self.lib.of_kind(*TERMS) for r in d.rows_with(line.item) for m in money(r)]
+                      for d in self.lib.of_kind(*TERMS) for r in d.rows_with(line.item) for m in d.amounts(r)]
         for claim, facts in tries:
             try:
                 return self.dispute(line.line_no, claim, base + facts)
@@ -453,7 +507,7 @@ class Gate:
             raise Rejected("number", f"'{f.value}' is not a number.") from None
         found = [Decimal(n) for n in numbers(re.sub(r"\d+(?:\.\d+)?\s*%", " ", f.quote))]
         if style == "money":
-            found = money(f.quote)
+            found = doc.amounts(f.quote)
         elif style == "percent":
             found = [Decimal(n) for n in re.findall(r"(\d+(?:\.\d+)?)\s*%", f.quote)]
         if value not in found:
@@ -475,46 +529,88 @@ class Gate:
             raise Rejected("number", f"line_total for line {line.line_no} is {line.total}, not {total}.")
         return total
 
+    @staticmethod
+    def _heading(inv: Document) -> str | None:
+        return next((r for r in inv.rows if re.search(r"\b(qty|quantity|hours|units)\b", r, re.I)
+                     and re.search(r"\b(price|rate|cost)\b", r, re.I) and not money(r)), None)
+
     def _columns(self, line: Line, f) -> None:
-        """Quantity and price multiply to the same total when swapped, so check them against the header."""
+        """Quantity and price multiply to the same total when swapped, so check them against the column headings."""
         inv = self.lib.get(self.plan.invoice_id)
-        header = next((r.casefold() for r in inv.rows
-                       if re.search(r"\b(qty|quantity)\b", r, re.I) and re.search(r"\b(price|rate)\b", r, re.I)), None)
+        qty, price = f["billed_qty"][0].number, f["billed_price"][0].number
+        header = self._heading(inv)
         if not header:
             return
-        qty_first = re.search(r"\b(qty|quantity)\b", header).start() < re.search(r"\b(price|rate)\b", header).start()
-        vals = [Decimal(n) for n in numbers(line.quote)]
-        tail = vals[-3:]
-        qty, price = f["billed_qty"][0].number, f["billed_price"][0].number
-        if len(tail) == 3 and tail[:2] != ([qty, price] if qty_first else [price, qty]):
+        names = [m.lower() for m in _INVOICE_COLUMN.findall(header)]
+        at_qty = next(i for i, n in enumerate(names) if n in ("qty", "quantity", "hours", "units"))
+        at_price = next(i for i, n in enumerate(names) if n in ("price", "rate", "cost"))
+        vals = [Decimal(n) for n in numbers(line.quote)][-len(names):]
+        if len(vals) == len(names):
+            fits = vals[at_qty] == qty and vals[at_price] == price
+        else:  # an empty cell somewhere: the order is all that can be checked
+            fits = qty in vals and price in vals and (qty == price or (vals.index(qty) < vals.index(price)) == (at_qty < at_price))
+        if not fits:
             raise Rejected("number", "Quantity and unit price do not match the invoice's column headings.")
 
     def _current_price(self, line: Line, fact: Fact) -> Decimal:
         """Reject a price that was replaced, or had not started, on the invoice date."""
         cited, when = self.lib.get(fact.doc_id), self.lib.get(self.plan.invoice_id).effective
-        priced = [d for d in self.lib.of_kind(*TERMS) if any(money(r) for r in d.rows_with(line.item))]
+        priced = [d for d in self.lib.of_kind(*TERMS) if any(d.amounts(r) for r in d.rows_with(line.item))]
         if cited.kind == "purchase_order":
             if priced:
                 raise Rejected("superseded", f"{priced[0].id} sets a price for this item, and it outranks a purchase order.")
             return fact.number
-        if when and cited.effective:
-            if cited.effective > when:
-                raise Rejected("superseded", f"{cited.id} only starts on {cited.effective}, after this invoice ({when}).")
-            for d in priced:
-                if d.effective and cited.effective < d.effective <= when:
-                    raise Rejected("superseded", f"{d.id} replaced that price on {d.effective}. Use it instead.")
+        for r in cited.rows_with(line.item):
+            others = [m for m in cited.amounts(r) if m > fact.number]
+            if others and squash(fact.quote) not in squash(r) and "%" not in r:
+                raise Rejected("evidence", f"{cited.id} has another price for {line.item}: \"{r.strip()}\". If it does not say which one "
+                                           "applies here, ask the owner.")
+        if when and cited.effective and cited.effective > when:
+            raise Rejected("superseded", f"{cited.id} only starts on {cited.effective}, after this invoice ({when}).")
+        for d in priced:
+            if d.id == cited.id or any(fact.number in d.amounts(r) for r in d.rows_with(line.item)):
+                continue
+            if not (when and cited.effective and d.effective):
+                raise Rejected("superseded", f"{d.id} has a different price for {line.item}, and the dates do not show which one applies. "
+                                             "Ask the owner.")
+            if cited.effective < d.effective <= when:
+                raise Rejected("superseded", f"{d.id} replaced that price on {d.effective}. Use it instead.")
         return fact.number
 
+    def _same_order(self, doc: Document) -> bool | None:
+        """None when one of the two papers names no order."""
+        ours = self.lib.get(self.plan.invoice_id).order_refs
+        return bool(ours & doc.order_refs) if ours and doc.order_refs else None
+
     def _received(self, line: Line, f) -> Decimal:
-        """Every delivery note for this order that lists the item has to be counted."""
-        cited, orders = {x.doc_id for x in f["received_qty"]}, self.lib.get(self.plan.invoice_id).order_refs
+        """Every delivery note for this order that lists the item has to be counted, and every unit only once."""
+        cited = {x.doc_id for x in f["received_qty"]}
+        for x in cited:
+            if self._same_order(self.lib.get(x)) is False:
+                raise Rejected("evidence", f"{x} is for a different order.")
+        got = sum((x.number for x in f["received_qty"]), Decimal(0))
         for d in self.lib.of_kind("delivery_note"):
-            if d.mentions(line.item) and orders & d.order_refs and d.id not in cited:
+            same = self._same_order(d)
+            if d.id in cited or same is False or not d.mentions(line.item):
+                continue
+            if same:
                 raise Rejected("evidence", f"{d.id} also delivered {line.item} for this order. Count it too.")
-        for x in f["received_qty"]:
-            if orders and not orders & self.lib.get(x.doc_id).order_refs:
-                raise Rejected("evidence", f"{x.doc_id} is for a different order.")
-        return sum((x.number for x in f["received_qty"]), Decimal(0))
+            if got < f["billed_qty"][0].number:
+                raise Rejected("evidence", f"{d.id} also lists {line.item}, and does not say for which order. Count it if it belongs to this "
+                                           "one. If the paperwork does not show that, ask the owner.")
+        return max(got - self._units_used(line), Decimal(0))
+
+    def _units_used(self, line: Line) -> Decimal:
+        """Units of the same item that another line of this invoice has already been matched with."""
+        used = Decimal(0)
+        for other in self.plan.lines.values():
+            mine = [v for v in self.verdicts if v.line_no == other.line_no and v.kind != "ask"]
+            if other.line_no == line.line_no or squash(other.item) != squash(line.item) or not mine:
+                continue
+            short = next((v for v in mine if v.claim == "short_delivery"), None)
+            role = "received_qty" if short else "billed_qty"
+            used += sum((x.number for x in (short or mine[0]).facts if x.role == role), Decimal(0))
+        return used
 
     def _credits(self, line: Line, f) -> Decimal:
         cited = {x.doc_id for x in f.get("credited_amount", [])}
@@ -524,6 +620,8 @@ class Gate:
                 raise Rejected("credited", f"{d.id} already credits {line.item} on this invoice. Cite it as credited_amount.")
             if not relevant and d.id in cited:
                 raise Rejected("evidence", f"{d.id} does not credit {line.item} on this invoice.")
+            if d.mentions(line.item) and not any(d.mentions(i.id) for i in self.lib.of_kind("invoice")):
+                raise Rejected("credited", f"{d.id} credits {line.item} without naming an invoice on file. Ask the owner what it is for.")
         return sum((x.number for x in f.get("credited_amount", [])), Decimal(0))
 
     def _fee_allowance(self, f) -> tuple[Decimal, str]:
@@ -557,7 +655,7 @@ class Gate:
         for d in self.lib.of_kind("invoice"):
             older = not (d.effective and inv.effective) or d.effective <= inv.effective
             if d.id != inv.id and older and d.order_refs & inv.order_refs:
-                if any(line.total in money(r) for r in d.rows_with(line.item)):
+                if any(line.total in d.amounts(r) for r in d.rows_with(line.item)):
                     raise Rejected("evidence", f"{d.id} already billed {line.item} for the same order and amount.")
 
     def _no_missed_discount(self, line: Line, f, qty: Decimal) -> None:

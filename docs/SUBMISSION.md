@@ -28,7 +28,7 @@ invoices, half of them traps, the agent got every line right in two runs out of 
 
 ## Longer text, for the video description or judges' questions
 
-**Stack:** Python, Claude Opus 5.6, FastAPI, SQLite, Future AGI (traceAI tracing and hosted evals)
+**Stack:** Omega, Python, Claude Opus 5.6, FastAPI, SQLite, Future AGI (traceAI tracing and hosted evals)
 
 **What it does.** Recoup reads the paperwork, checks every line, and sorts the invoice into three amounts: safe to pay,
 overcharged, and waiting for your answer. Every finding links to the exact rows that prove it. The owner approves each one, and
@@ -54,6 +54,21 @@ on the claim checker let 39 false claims through with one cause, which is fixed 
 
 **Agent design.** Planning that must add up to the invoice, nine tools, rejection and retry, an adversarial reviewer, memory with
 limits, and human approval before anything leaves.
+
+## If we enter "Best agent for a real job"
+
+The track asks for an agent that really uses Omega. Judges give it a new task and stop it halfway, and it has to finish the job.
+
+**How it uses Omega.** Recoup's investigator is an Omega agent with nine tools. Omega runs the loop, calls Claude, and saves the
+conversation after every step with its `DurableRunController`. If the process dies, a `DurableRunWorker` takes the run over from the last
+saved step. Every tool call goes through Recoup's proof gate, which saves each verdict before the agent hears of it. So a check
+can be killed at any moment and it still finishes, without losing or repeating a finished line.
+
+**A task it has not seen.** Drop in the papers of any supplier as PDF, Word, pictures or text. There are no stored answers. In a live
+run it got all four lines right for a supplier it had never seen, and in another it finished correctly after we killed the whole program
+halfway.
+
+**Before 15 December:** nothing. The first line was written on 24 December 2026, as the commit history shows.
 
 ## Before you submit
 

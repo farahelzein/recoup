@@ -7,22 +7,26 @@ import re
 import smtplib
 import threading
 import uuid
-from decimal import Decimal
 from email.message import EmailMessage
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import letters, sample
-from .agent import Audit
-from .documents import KINDS, Library
+from . import papers as papers_in
+from .documents import KINDS, Library, number
 from .gate import RULEABLE
+from .llm import ModelStopped
 from .memory import Memory
+from .runs import TRIES, Run
 from .scores import score_letter
 from .tracing import Tracing
 
+MAX_FILE = 10_000_000
 STATIC = Path(__file__).parent / "static"
 
 
@@ -55,30 +59,6 @@ class SendIn(BaseModel):
     body: str
 
 
-class Run:
-    def __init__(self, run_id: str, supplier: str, invoice_id: str):
-        self.id, self.supplier, self.invoice_id = run_id, supplier, invoice_id
-        self.events: list[dict] = []
-        self.changed = threading.Condition()
-        self.finished = False
-        self.result: dict = {}
-        self.library: Library | None = None
-        self.decisions: dict[tuple[int, str], bool] = {}
-
-    def emit(self, kind: str, data: dict) -> None:
-        with self.changed:
-            self.events.append({"type": kind, **data})
-            self.changed.notify_all()
-
-    def close(self) -> None:
-        with self.changed:
-            self.finished = True
-            self.changed.notify_all()
-
-    def approved(self) -> list[dict]:
-        return [v for v in self.result["verdicts"] if self.decisions.get((v["line_no"], v["claim"]))]
-
-
 def claude(tracing: Tracing):
     from .llm import Claude
 
@@ -87,12 +67,24 @@ def claude(tracing: Tracing):
 
 def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
     app = FastAPI(title="Recoup")
+
+    @app.middleware("http")
+    async def own_page_only(request: Request, call_next):
+        """Another website open in the same browser must not be able to start checks or read papers."""
+        origin = request.headers.get("origin", "")
+        if origin and urlsplit(origin).netloc != request.headers.get("host"):
+            return JSONResponse({"detail": "Only Recoup's own page may do this."}, 403)
+        return await call_next(request)
+
     papers, runs_dir, outbox = home / "suppliers", home / "runs", home / "outbox"
     papers.mkdir(parents=True, exist_ok=True)
     memory = Memory(home / "memory.db")
-    runs: dict[str, Run] = {}
+    runs = {r.id: r for r in Run.load_all(runs_dir)}
     if not any(papers.iterdir()):
         sample.reset(papers)
+
+    def can_ask() -> bool:
+        return make_model is not claude or credentials()
 
     def folder(supplier: str) -> Path:
         match = next((p for p in papers.iterdir() if p.is_dir() and p.name == supplier), None)
@@ -101,7 +93,7 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         return match
 
     def path_of(supplier: str, doc_id: str) -> Path:
-        match = next((p for p in folder(supplier).iterdir() if p.stem.partition("__")[2] == doc_id), None)
+        match = next((p for p in folder(supplier).iterdir() if unquote(p.stem.partition("__")[2]) == doc_id), None)
         if not match:
             raise HTTPException(404, "There is no such document.")
         return match
@@ -110,6 +102,17 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         if run_id not in runs:
             raise HTTPException(404, "There is no such run.")
         return runs[run_id]
+
+    def work(run: Run) -> None:
+        library = Library.load(folder(run.supplier))
+        run.begin()
+        threading.Thread(target=run.check, args=(library, memory.rulings(run.supplier), make_model), daemon=True).start()
+
+    def latest(supplier: str, library: Library) -> list[dict]:
+        """The newest check of each invoice, unless the paperwork has changed since."""
+        newest = {r.invoice_id: r for r in runs.values() if r.supplier == supplier}
+        return [{"id": r.id, "invoice_id": r.invoice_id, "status": r.status} for r in newest.values()
+                if library.get(r.invoice_id) and r.papers == library.fingerprint(r.invoice_id)]
 
     @app.get("/")
     def index():
@@ -121,12 +124,12 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         for p in sorted(papers.iterdir()):
             if p.is_dir():
                 lib = Library.load(p)
-                suppliers.append({"name": p.name, "rulings": memory.rulings(p.name), "docs": [
+                suppliers.append({"name": p.name, "rulings": memory.rulings(p.name), "runs": latest(p.name, lib), "docs": [
                     {"id": d.id, "kind": d.kind, "text": d.text, "date": str(d.effective or "")} for d in lib.docs.values()]})
-        return {"suppliers": suppliers, "ready": make_model is not claude or credentials(),
+        return {"suppliers": suppliers, "ready": can_ask(),
                 "future_agi": bool(os.getenv("FI_API_KEY") and os.getenv("FI_SECRET_KEY"))}
 
-    @app.put("/api/suppliers/{supplier}/docs/{doc_id}")
+    @app.put("/api/suppliers/{supplier}/docs/{doc_id:path}")
     def edit(supplier: str, doc_id: str, body: TextIn):
         path = path_of(supplier, doc_id)
         if path.suffix.lower() == ".pdf":
@@ -134,14 +137,39 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         path.write_text(body.text, encoding="utf-8")
         return {"ok": True}
 
+    @app.post("/api/read")
+    async def read_file(name: str, request: Request):
+        """Read one dropped file and guess what it is. Nothing is saved until the owner has looked at it."""
+        data = await request.body()
+        if len(data) > MAX_FILE:
+            raise HTTPException(413, f"{name} is larger than 10 MB.")
+
+        def work():
+            tracing = Tracing(home / "scans" / uuid.uuid4().hex[:10]) if can_ask() else None
+            try:
+                return papers_in.read(name, data, (lambda: make_model(tracing)) if tracing else None)
+            except (papers_in.Unreadable, ModelStopped) as e:
+                raise HTTPException(400, str(e)) from None
+            finally:
+                if tracing:
+                    tracing.close()
+
+        return await run_in_threadpool(work)
+
     @app.post("/api/suppliers/{supplier}/docs")
     def add(supplier: str, body: NewDocument):
-        if body.kind not in KINDS or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{1,40}", body.doc_id):
-            raise HTTPException(400, "Choose a kind, and use letters, digits and dashes for the reference.")
-        where = folder(supplier)
-        if any(p.stem.partition("__")[2] == body.doc_id for p in where.iterdir()):
-            raise HTTPException(409, "That reference is already in use.")
-        (where / f"{body.kind}__{body.doc_id}.txt").write_text(body.text, encoding="utf-8")
+        """Add a paper. A supplier that is not on file yet starts with its first paper."""
+        if not re.fullmatch(r"\w[\w &.,'()-]{0,58}[\w)]", supplier):
+            raise HTTPException(400, "Use a supplier name of 2 to 60 letters, digits, spaces and simple punctuation.")
+        if body.kind not in KINDS or not re.fullmatch(r"[A-Za-z0-9][\w /#-]{0,40}", body.doc_id):
+            raise HTTPException(400, "Choose a kind, and use letters, digits, dashes and slashes for the reference.")
+        if not body.text.strip():
+            raise HTTPException(400, "This paper is empty.")
+        where = papers / supplier
+        where.mkdir(exist_ok=True)
+        if any(unquote(p.stem.partition("__")[2]).casefold() == body.doc_id.casefold() for p in where.iterdir()):
+            raise HTTPException(409, f"{body.doc_id} is already on file for {supplier}.")
+        (where / f"{body.kind}__{quote(body.doc_id, safe=' ')}.txt").write_text(body.text, encoding="utf-8")
         return {"ok": True}
 
     @app.post("/api/reset")
@@ -162,25 +190,25 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         doc = library.get(body.invoice_id)
         if not doc or doc.kind != "invoice":
             raise HTTPException(404, "There is no such invoice.")
-        run = Run(uuid.uuid4().hex[:10], body.supplier, body.invoice_id)
-        run.library, runs[run.id] = library, run
+        if any(r.status in ("working", "stopping") and (r.supplier, r.invoice_id) == (body.supplier, body.invoice_id) for r in runs.values()):
+            raise HTTPException(409, "This invoice is being checked already.")
+        run = Run.create(runs_dir, body.supplier, body.invoice_id)
+        runs[run.id] = run
+        work(run)
+        return {"run_id": run.id}
 
-        def work():
-            tracing = None
-            try:
-                tracing = Tracing(runs_dir / run.id)
-                audit = Audit(library, body.invoice_id, memory.rulings(body.supplier), make_model(tracing), tracing, run.emit)
-                run.result = audit.run().result()
-                (runs_dir / run.id / "result.json").write_text(json.dumps(run.result, indent=1), encoding="utf-8")
-                run.emit("done", run.result)
-            except Exception as e:  # shown to the owner, because a silent failure would look like a clean invoice
-                run.emit("failed", {"text": f"{type(e).__name__}: {e}"})
-            finally:
-                run.close()
-                if tracing:
-                    tracing.close()
+    @app.post("/api/runs/{run_id}/stop")
+    def stop(run_id: str):
+        run_of(run_id).stop()
+        return {"ok": True}
 
-        threading.Thread(target=work, daemon=True).start()
+    @app.post("/api/runs/{run_id}/continue")
+    def carry_on(run_id: str):
+        run = run_of(run_id)
+        if run.status not in ("stopped", "failed"):
+            raise HTTPException(409, "This check is not waiting to be continued.")
+        run.tries = 0
+        work(run)
         return {"run_id": run.id}
 
     @app.get("/api/runs/{run_id}/events")
@@ -188,16 +216,19 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         run = run_of(run_id)
 
         def stream():
-            sent = 0
+            last = request.headers.get("last-event-id", "")  # a browser that lost the connection says where it was
+            sent = int(last) if last.isdigit() else 0
             while True:
                 with run.changed:
-                    if len(run.events) == sent and not run.finished:
+                    if len(run.events) <= sent and not run.over:
                         run.changed.wait(15)
-                    batch, finished = run.events[sent:], run.finished
+                    batch, over = run.events[sent:], run.over
                 for e in batch:
-                    yield f"data: {json.dumps(e)}\n\n"
-                sent += len(batch)
-                if finished and sent == len(run.events):
+                    sent += 1
+                    yield f"id: {sent}\ndata: {json.dumps(e)}\n\n"
+                if over and sent >= len(run.events):
+                    decisions = [[n, c, yes] for (n, c), yes in run.decisions.items()]
+                    yield f"data: {json.dumps({'type': 'end', 'status': run.status, 'decisions': decisions})}\n\n"
                     return
                 if not batch:
                     yield ": waiting\n\n"
@@ -212,13 +243,14 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         if not v:
             raise HTTPException(404, "There is no such finding.")
         run.decisions[(body.line_no, body.claim)] = body.approve
+        run.save()
         ruling = None
         if not body.approve and body.remember:
             if body.claim not in RULEABLE:
                 raise HTTPException(400, "This kind of problem is checked every time, so it cannot become a rule.")
             role = "billed_price" if body.claim == "price_above_agreed" else "line_total"
             limit = next(f["value"] for f in v["facts"] if f["role"] == role)
-            ruling = memory.add(run.supplier, body.claim, v["item"], Decimal(limit), body.reason or "Accepted by the owner")
+            ruling = memory.add(run.supplier, body.claim, v["item"], number(limit), body.reason or "Accepted by the owner")
         return {"ruling_id": ruling}
 
     @app.post("/api/runs/{run_id}/letter")
@@ -230,12 +262,12 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         approved = run.approved()
         if not approved:
             raise HTTPException(400, "You have not approved any finding, so there is nothing to send.")
-        tracing = Tracing(runs_dir / run.id)
+        library, tracing = Library.load(folder(run.supplier)), Tracing(run.folder)
         try:
-            out = letters.draft(run.library, run.invoice_id, approved, make_model(tracing), tracing, score_letter)
+            out = letters.draft(library, run.invoice_id, approved, make_model(tracing), tracing, score_letter)
         finally:
             tracing.close()
-        return {**out, "to": letters.contact(run.library), "subject": f"Invoice {run.invoice_id}: request for a credit note"}
+        return {**out, "to": letters.contact(library), "subject": f"Invoice {run.invoice_id}: request for a credit note"}
 
     @app.post("/api/runs/{run_id}/send")
     def send(run_id: str, body: SendIn):
@@ -259,12 +291,17 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         path.write_bytes(bytes(msg))
         return {"sent": False, "text": f"Saved to {path}. No mail server is set up, so nothing was sent."}
 
+    for run in runs.values():  # Recoup was closed, or crashed, in the middle of these: finish the job
+        if run.status in ("working", "stopping"):
+            if run.status == "working" and run.tries < TRIES and can_ask() \
+                    and (papers / run.supplier).is_dir():
+                run.emit("interrupted", {"text": "Recoup was closed halfway. It is picking up from its last saved step."})
+                work(run)
+            else:
+                run.status = "stopped"
+                run.save()
     return app
 
 
 def credentials() -> bool:
-    """True when the Anthropic SDK can find a key or a signed-in profile."""
-    if os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"):
-        return True
-    homes = [Path.home() / ".config", Path(os.getenv("APPDATA", Path.home()))]
-    return any((h / name).is_dir() for h in homes for name in ("anthropic", "Anthropic"))
+    return bool(os.getenv("ANTHROPIC_API_KEY"))

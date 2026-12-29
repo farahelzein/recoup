@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -48,20 +49,22 @@ class Span:
         if rule:
             self.set(A.GEN_AI_GUARDRAIL_CATEGORIES, rule)
 
-    def llm(self, model: str, reply) -> None:
+    def llm(self, model: str, answered_by: str, usage: dict, output) -> None:
+        """`usage` is the token count exactly as Claude's API reports it."""
         self.set(A.GEN_AI_REQUEST_MODEL, model)
-        self.set(A.GEN_AI_RESPONSE_MODEL, reply.model)
+        self.set(A.GEN_AI_RESPONSE_MODEL, answered_by)
         self.set(A.GEN_AI_PROVIDER_NAME, "anthropic")
-        self.set(A.GEN_AI_USAGE_INPUT_TOKENS, reply.usage.input_tokens)
-        self.set(A.GEN_AI_USAGE_OUTPUT_TOKENS, reply.usage.output_tokens)
-        self.set(A.GEN_AI_USAGE_CACHE_READ_TOKENS, reply.usage.cache_read_input_tokens or 0)
-        self.set(A.GEN_AI_USAGE_CACHE_WRITE_TOKENS, reply.usage.cache_creation_input_tokens or 0)
-        self.output([{"text": b.text} if b.type == "text" else {"tool": b.name, "input": b.input}
-                     for b in reply.content if b.type in ("text", "tool_use")])
+        self.set(A.GEN_AI_USAGE_INPUT_TOKENS, usage.get("input_tokens") or 0)
+        self.set(A.GEN_AI_USAGE_OUTPUT_TOKENS, usage.get("output_tokens") or 0)
+        self.set(A.GEN_AI_USAGE_CACHE_READ_TOKENS, usage.get("cache_read_input_tokens") or 0)
+        self.set(A.GEN_AI_USAGE_CACHE_WRITE_TOKENS, usage.get("cache_creation_input_tokens") or 0)
+        self.output(output)
 
 
 class Tracing:
     def __init__(self, run_dir: Path):
+        self.folder = run_dir  # everything about one run is kept here
+        run_dir.mkdir(parents=True, exist_ok=True)
         self.sent_to_future_agi = bool(os.getenv("FI_API_KEY") and os.getenv("FI_SECRET_KEY"))
         if self.sent_to_future_agi:
             self.provider = register(project_name=os.getenv("FI_PROJECT_NAME", "recoup"),
@@ -72,8 +75,10 @@ class Tracing:
         self.tracer = FITracer(self.provider.get_tracer("recoup"))
 
     @contextmanager
-    def span(self, name: str, kind: str, input=None):
-        with self.tracer.start_as_current_span(name, fi_span_kind=kind.lower()) as raw:
+    def span(self, name: str, kind: str, input=None, ago_ms: int = 0):
+        """`ago_ms` is for work that has already finished in another process."""
+        began = time.time_ns() - ago_ms * 1_000_000
+        with self.tracer.start_as_current_span(name, fi_span_kind=kind.lower(), start_time=began) as raw:
             if input is not None:
                 raw.set_attribute(A.INPUT_VALUE, _text(input))
             yield Span(raw)
@@ -85,3 +90,16 @@ class Tracing:
 
 def _text(value) -> str:
     return value if isinstance(value, str) else json.dumps(value, default=lambda o: getattr(o, "type", str(o)))
+
+
+def write(path: Path, data: dict) -> None:
+    """Replace a file in one step, so that being killed halfway never leaves half a file."""
+    fresh = path.with_suffix(".new")
+    fresh.write_text(json.dumps(data, default=str), encoding="utf-8")
+    for wait in (0.05, 0.2, 1, None):
+        try:
+            return os.replace(fresh, path)
+        except PermissionError:  # Windows, while a virus scanner has the old file open
+            if wait is None:
+                raise
+            time.sleep(wait)

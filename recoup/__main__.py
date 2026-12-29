@@ -1,9 +1,10 @@
 """python -m recoup            open the owner's screen
-python -m recoup audit DIR INVOICE   audit one invoice in the terminal"""
+python -m recoup audit DIR INVOICE   audit one invoice in the terminal. Run it again to finish an interrupted audit"""
 from __future__ import annotations
 
 import argparse
-import uuid
+import socket
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -18,29 +19,40 @@ def main() -> None:
     one = sub.add_parser("audit", help="audit one invoice in the terminal")
     one.add_argument("folder", type=Path)
     one.add_argument("invoice")
+    one.add_argument("--fresh", action="store_true", help="start over instead of finishing an interrupted audit")
     a = p.parse_args()
     if a.cmd == "audit":
-        from .agent import Audit
         from .documents import Library
-        from .llm import Claude
         from .memory import Memory
-        from .tracing import Tracing
+        from .runs import Run
+        from .server import claude
 
-        home = Path("workspace")
+        home, lib = Path("workspace"), Library.load(a.folder)
         home.mkdir(exist_ok=True)
-        lib, run_dir = Library.load(a.folder), home / "runs" / uuid.uuid4().hex[:10]
-        tracing = Tracing(run_dir)
-        audit = Audit(lib, a.invoice, Memory(home / "memory.db").rulings(lib.supplier), Claude(tracing), tracing, show)
-        result = audit.run().result()
-        tracing.close()
-        print("\n" + "  ".join(f"{k} {v}" for k, v in result["totals"].items()))
-        print(f"trace: {run_dir / 'trace.jsonl'}")
+        if not lib.get(a.invoice):
+            sys.exit(f"There is no document {a.invoice} in {a.folder}. Found: {', '.join(lib.docs) or 'nothing'}.")
+        open_runs = [r for r in Run.load_all(home / "runs") if (r.supplier, r.invoice_id) == (lib.supplier, a.invoice) and r.status != "done"]
+        run = open_runs[-1] if open_runs and not a.fresh else Run.create(home / "runs", lib.supplier, a.invoice)
+        run.tries, emit = 0, run.emit
+        run.emit = lambda kind, data: (emit(kind, data), show(kind, data))
+        run.begin()
+        run.check(lib, Memory(home / "memory.db").rulings(lib.supplier), claude)
+        if run.status != "done":
+            sys.exit("Not finished. Run the same command again to carry on from here.")
+        print("\n" + "  ".join(f"{k} {v}" for k, v in run.result["totals"].items()))
+        print(f"trace: {run.folder / 'trace.jsonl'}")
         return
     import uvicorn
 
+    from .engine import install
     from .server import create_app
 
-    uvicorn.run(create_app(), host="127.0.0.1", port=getattr(a, "port", 8000))
+    port = getattr(a, "port", 8000)
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            sys.exit(f"Recoup is already open: http://127.0.0.1:{port}")
+    install()
+    uvicorn.run(create_app(), host="127.0.0.1", port=port)
 
 
 def show(kind: str, d: dict) -> None:
@@ -51,7 +63,8 @@ def show(kind: str, d: dict) -> None:
         "review": lambda: f"review    {'refuted' if d['refuted'] else 'upheld'}: {d['reason']}",
         "verdict": lambda: f"{d['kind']:<9} line {d['line_no']} {d['item']} {d['amount'] if d['kind'] == 'dispute' else ''} "
                            f"{d['label']} {d['working'] or d['note']}",
-        "warning": lambda: f"warning   {d['text']}",
+        "resumed": lambda: f"RESUMED   {len(d['verdicts'])} verdicts were saved, open lines: {d['open']}",
+        **{k: lambda: f"{kind:<9} {d['text']}" for k in ("warning", "interrupted", "restarted", "failed")},
     }.get(kind)
     if text:
         print(text())
