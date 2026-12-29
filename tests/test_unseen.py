@@ -244,3 +244,31 @@ def test_a_picture_is_read_by_claude_and_marked():
 def test_files_that_cannot_be_read_say_so(name):
     with pytest.raises(papers.Unreadable, match=name):
         papers.read(name, b"garbage")
+
+
+# ---- the four PDFs of the live check -------------------------------------------------------------------
+
+
+def test_the_live_check_papers_can_be_proved(tmp_path):
+    """Free proof that the answer the paid check is compared with is reachable, from the files as the screen reads them."""
+    from evals.live_check import EXPECTED, file_papers
+    inv = file_papers(tmp_path / "p")
+    g = Gate(Library.load(tmp_path / "p"))
+    g.opened = set(g.lib.docs)
+    row = lambda d, needle: next(r for r in g.lib.get(d).rows if needle in r)
+    ids = {d.kind: d.id for d in g.lib.docs.values()}
+    prices, notice, note = ids["contract"], ids["amendment"], ids["delivery_note"]
+    items = ["Olive oil extra virgin 5L tin", "Halloumi 250g", "Tahini 1kg jar", "Delivery charge"]
+    g.set_plan(inv, [{"line_no": n, "item": i, "quote": row(inv, i), "kind": "fee" if n == 4 else "goods"}
+                     for n, i in enumerate(items, 1)], row(inv, "Subtotal"))
+    oil, cheese, tahini, _ = items
+    g.accept(g.dispute(1, "price_above_agreed", goods(g, inv, oil, "12", "96.00", "1152.00")
+                       + [fact(g, "agreed_price", prices, oil, "92.00")]))
+    g.accept(g.dispute(2, "short_delivery", goods(g, inv, cheese, "60", "11.50", "690.00")
+                       + [fact(g, "received_qty", note, cheese, "54")]))
+    g.accept(g.clear(3, goods(g, inv, tahini, "30", "14.00", "420.00")
+                     + [fact(g, "agreed_price", notice, tahini, "14.00"), fact(g, "received_qty", note, tahini, "30")]))
+    g.accept(g.dispute(4, "unagreed_fee", [fact(g, "line_total", inv, "Delivery charge", "45.00"),
+                                           fact(g, "terms", prices, "No delivery charge")]))
+    g.finish()
+    assert {k: str(v) for k, v in g.totals().items()} == EXPECTED["unseen"]

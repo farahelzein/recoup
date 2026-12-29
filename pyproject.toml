@@ -30,6 +30,7 @@ packages = ["recoup", "recoup.engine", "evals"]
 [tool.setuptools.package-data]
 recoup = ["static/*"]
 "recoup.engine" = ["run.mjs", "package.json", "package-lock.json"]
+evals = ["unseen/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

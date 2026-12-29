@@ -352,6 +352,7 @@ class Audit:
                 self._emit_verdict(v)
 
     def _emit_verdict(self, v: Verdict) -> None:
+        self._save()  # first, so that a line shown as finished is never lost
         self.emit("verdict", self.describe(v))
 
     def describe(self, v: Verdict) -> dict:
