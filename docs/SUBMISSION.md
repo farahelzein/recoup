@@ -64,7 +64,9 @@ conversation after every step with its `DurableRunController`. If the process di
 saved step. Every tool call goes through Recoup's proof gate, which saves each verdict before the agent hears of it. So a check
 can be killed at any moment and it still finishes, without losing or repeating a finished line.
 
-**A task it has not seen.** Drop in the papers of any supplier as PDF, Word, pictures or text. There are no stored answers.
+**A task it has not seen.** Drop in the papers of any supplier as PDF, Word, pictures or text. There are no stored answers. In a live
+run it got all four lines right for a supplier it had never seen, and in another it finished correctly after we killed the whole program
+halfway.
 
 **Before 15 December:** nothing. The first line was written on 24 December 2026, as the commit history shows.
 

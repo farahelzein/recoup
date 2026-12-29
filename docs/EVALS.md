@@ -1,7 +1,7 @@
 # Evals
 
-Sections 2 and later describe runs with Claude made on 25 December 2026, before the agent moved to Omega. The prompts and tools are the
-same, but these runs have not been repeated on Omega yet.
+The runs with Claude in sections 2 and later were made on 25 December 2026, before the agent moved to Omega. The prompts and tools are
+the same, but only the two checks under "Two live checks on Omega" have been run with Claude since.
 
 ## 1. Attacking the proof gate
 
@@ -53,6 +53,19 @@ check for good.
 `tests/test_unseen.py` has three suppliers that look nothing like the sample: an Indian tax invoice, a German one with decimal commas,
 and a cleaning company that bills hours in whole amounts. The gate accepts the true findings, and refuses to accuse when dates,
 prices or deliveries can be read two ways.
+
+### Two live checks on Omega
+
+On 29 December 2026 we ran the two things that a judge would try, with Claude Opus 5.6 on a Windows laptop. Each ran once, and the
+first try is what you see here. `python -m evals.live_check killed` and `python -m evals.live_check unseen` repeat them.
+
+| Check | Result | Time | Cost |
+| --- | --- | --- | --- |
+| The sample invoice, with the whole program killed after line 3 and then started again | All 7 lines right. It kept the 3 finished lines and did only the other 4 | 113 s | $0.23 |
+| Four PDFs in dirhams from a supplier that is not in the sample data, with file names such as `scan_0031.pdf` | All 4 lines right: an old price, a short delivery, a delivery fee that the price list rules out, and a price rise that was agreed | 51 s | $0.11 |
+
+The proof gate had nothing to reject in either. We wrote the second supplier's papers ourselves (`evals/unseen/`), so they show that
+Recoup copes with a new layout, not with every layout. Reading a photo or a scan has not been tried with Claude yet.
 
 ## 2. The whole agent
 
