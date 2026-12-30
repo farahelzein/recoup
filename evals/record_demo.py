@@ -88,7 +88,7 @@ def start(home: Path) -> subprocess.Popen:
 
 def killed(r: Recorder, home: Path, server: subprocess.Popen) -> subprocess.Popen:
     page = r.page
-    page.select_option("#invoice", "INV-2041")
+    page.locator('[data-invoice="INV-2041"]').click()
     r.mark("invoice")
     r.rest(3)
     r.press(page.locator("#run"))
@@ -186,7 +186,7 @@ def main() -> None:
                                     reduced_motion="reduce")  # or the beating dot alone would fill the disk with pictures
             page.add_init_script(POINTER)
             page.goto(URL)
-            page.wait_for_function("document.querySelector('#invoice').options.length > 0")
+            page.wait_for_function("document.querySelector('#invoices button')")
             r = Recorder(page, out)
             try:
                 server = {"killed": killed, "unseen": unseen, "photos": photos}[a.part](r, home, server)

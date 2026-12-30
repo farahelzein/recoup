@@ -34,6 +34,8 @@ def test_sample_invoice_end_to_end(client):
     done = events[-1]
     assert done["type"] == "done", done
     assert done["totals"] == {"subtotal": "1558.55", "dispute": "335.02", "ask": "0.00", "pay": "1223.53"}
+    handed = [(e["type"], e["line_no"]) for e in events if e["type"] in ("proved", "review")]  # the page shows who has the claim
+    assert len(handed) == 10 and all(p == ("proved", r[1]) for p, r in zip(handed[::2], handed[1::2]))
     assert client.post(f"/api/runs/{rid}/letter").status_code == 400  # nothing decided yet
     assert client.post(f"/api/runs/{rid}/send", json={"to": "a@b.co", "subject": "x", "body": "y"}).status_code == 400
     for v in (v for v in done["verdicts"] if v["kind"] == "dispute"):
@@ -45,6 +47,8 @@ def test_sample_invoice_end_to_end(client):
     assert letter["body"] == GOOD and letter["to"] == "accounts@harborpaper.example"
     sent = client.post(f"/api/runs/{rid}/send", json={"to": letter["to"], "subject": letter["subject"], "body": letter["body"]}).json()
     assert sent["sent"] is False and "nothing was sent" in sent["text"]
+    menu = client.get("/api/state").json()["suppliers"][0]["runs"]
+    assert [(r["invoice_id"], r["over"], r["ask"]) for r in menu] == [("INV-2041", "52.00", False)]  # accepted charges are left out
     rules = client.get("/api/state").json()["suppliers"][0]["rulings"]
     assert [(r["item"], r["limit"]) for r in rules] == [("Pallet handling fee", "35.00")]
     # The next run may no longer dispute that fee: the gate enforces the owner's decision.

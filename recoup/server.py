@@ -7,6 +7,7 @@ import re
 import smtplib
 import threading
 import uuid
+from decimal import Decimal
 from email.message import EmailMessage
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
@@ -67,10 +68,12 @@ def claude(tracing: Tracing):
 
 def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
     app = FastAPI(title="Recoup")
+    app.state.visited = False  # whether a page is open already
 
     @app.middleware("http")
     async def own_page_only(request: Request, call_next):
         """Another website open in the same browser must not be able to start checks or read papers."""
+        app.state.visited = True
         origin = request.headers.get("origin", "")
         if origin and urlsplit(origin).netloc != request.headers.get("host"):
             return JSONResponse({"detail": "Only Recoup's own page may do this."}, 403)
@@ -108,10 +111,16 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
         run.begin()
         threading.Thread(target=run.check, args=(library, memory.rulings(run.supplier), make_model), daemon=True).start()
 
+    def found(run: Run) -> dict:
+        """What the menu says about a check: the overcharges the owner has not accepted, and whether a line needs an answer."""
+        said = run.result.get("verdicts", [])
+        over = sum(Decimal(v["amount"]) for v in said if v["kind"] == "dispute" and run.decisions.get((v["line_no"], v["claim"])) is not False)
+        return {"over": str(over), "ask": any(v["kind"] == "ask" for v in said)}
+
     def latest(supplier: str, library: Library) -> list[dict]:
         """The newest check of each invoice, unless the paperwork has changed since."""
         newest = {r.invoice_id: r for r in runs.values() if r.supplier == supplier}
-        return [{"id": r.id, "invoice_id": r.invoice_id, "status": r.status} for r in newest.values()
+        return [{"id": r.id, "invoice_id": r.invoice_id, "status": r.status, **found(r)} for r in newest.values()
                 if library.get(r.invoice_id) and r.papers == library.fingerprint(r.invoice_id)]
 
     @app.get("/")
@@ -225,7 +234,7 @@ def create_app(home: Path = Path("workspace"), make_model=claude) -> FastAPI:
                     batch, over = run.events[sent:], run.over
                 for e in batch:
                     sent += 1
-                    yield f"id: {sent}\ndata: {json.dumps(e)}\n\n"
+                    yield f"id: {sent}\nretry: 1000\ndata: {json.dumps(e)}\n\n"
                 if over and sent >= len(run.events):
                     decisions = [[n, c, yes] for (n, c), yes in run.decisions.items()]
                     yield f"data: {json.dumps({'type': 'end', 'status': run.status, 'decisions': decisions})}\n\n"

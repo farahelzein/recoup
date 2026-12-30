@@ -46,7 +46,8 @@ cp .env.example .env             # Windows: copy .env.example .env
 python -m recoup                 # then open http://127.0.0.1:8000
 ```
 
-On Windows, after setup, you can also double-click `Start Recoup.bat`.
+On Windows, after setup, you can also double-click `Start Recoup.bat`. It opens Recoup in a window of its own.
+On a Mac or Linux, `python -m recoup serve --window` does the same.
 
 Press **Check this invoice**. The sample supplier has seven invoice lines, with five real problems and two traps.
 

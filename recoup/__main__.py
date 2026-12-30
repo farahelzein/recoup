@@ -6,6 +6,7 @@ import argparse
 import socket
 import sys
 import threading
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -17,6 +18,7 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd")
     serve = sub.add_parser("serve", help="open the owner's screen (default)")
     serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--window", action="store_true", help="also open it in a window of its own")
     one = sub.add_parser("audit", help="audit one invoice in the terminal")
     one.add_argument("folder", type=Path)
     one.add_argument("invoice")
@@ -45,16 +47,28 @@ def main() -> None:
         return
     import uvicorn
 
+    from . import window
     from .engine import install, warm
     from .server import create_app
 
     port = getattr(a, "port", 8000)
     with socket.socket() as probe:
         if probe.connect_ex(("127.0.0.1", port)) == 0:
+            if getattr(a, "window", False):
+                window.show(f"http://127.0.0.1:{port}", lambda: False, 0)
             sys.exit(f"Recoup is already open: http://127.0.0.1:{port}")
     install()
     threading.Thread(target=warm, daemon=True).start()
-    uvicorn.run(create_app(), host="127.0.0.1", port=port)
+    app, url = create_app(), f"http://127.0.0.1:{port}"
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port))
+    if getattr(a, "window", False):
+        def opener() -> None:
+            while not server.started:
+                time.sleep(0.1)
+            window.show(url, lambda: app.state.visited)
+
+        threading.Thread(target=opener, daemon=True).start()
+    server.run()
 
 
 def show(kind: str, d: dict) -> None:
