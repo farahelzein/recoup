@@ -181,8 +181,8 @@ def main() -> None:
     try:
         with sync_playwright() as play:
             chrome = {"channel": a.browser} if a.browser == "chrome" else {"executable_path": a.browser}
-            browser = play.chromium.launch(**chrome)
-            page = browser.new_page(viewport={"width": 1536, "height": 864}, device_scale_factor=1.25,
+            browser = play.chromium.launch(**chrome, args=["--force-device-scale-factor=1.25"])  # pictures of 1920 x 1080
+            page = browser.new_page(viewport={"width": 1536, "height": 864},
                                     reduced_motion="reduce")  # or the beating dot alone would fill the disk with pictures
             page.add_init_script(POINTER)
             page.goto(URL)
