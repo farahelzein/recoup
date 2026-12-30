@@ -274,6 +274,7 @@ class Audit:
             return f"Recorded. Overcharge on line {v.line_no}: {v.amount}."
         if said is not None and said != v.amount:
             self.stats["amount_corrected"] += 1
+        self.emit("proved", {"line_no": v.line_no, "claim": v.claim})  # the page shows the reviewer at work from here
         self._review(v)
         self.gate.accept(v)
         self._emit_verdict(v)

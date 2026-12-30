@@ -6,7 +6,7 @@
 <title>Recoup</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%23134e4a'/><path d='M4 8l3 3 5-6' stroke='white' stroke-width='2' fill='none'/></svg>">
 <style>
-:root{--desk:#e6ebe8;--paper:#fff;--ink:#16211c;--soft:#56645d;--rule:#cdd6d1;--red:#ad2219;--redbg:#fbeceb;--green:#1b6642;
+:root{--desk:#edf1ee;--paper:#fff;--ink:#16211c;--soft:#56645d;--rule:#cdd6d1;--red:#ad2219;--redbg:#fbeceb;--green:#1b6642;
 --greenbg:#e8f3ed;--amber:#7d5200;--amberbg:#fbf2df;--accent:#134e4a;--mono:ui-monospace,"Cascadia Mono",Consolas,Menlo,monospace}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -33,6 +33,19 @@ header button.main{background:#fff;color:var(--ink);border-color:#fff}
 .drop:focus-within{outline:2px solid var(--accent)}
 .notice{padding:10px 24px;background:var(--amberbg);color:var(--amber);border-bottom:1px solid #ead9b0}
 main{display:grid;grid-template-columns:210px minmax(0,1fr) 370px;gap:20px;padding:20px 24px;align-items:start;max-width:1560px;margin:auto}
+.team{grid-column:1/-1;list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,1fr);gap:28px}
+.team li{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr);gap:0 12px;align-items:center;background:var(--paper);border:1px solid var(--rule);
+border-radius:10px;padding:12px 14px;transition:border-color .25s,box-shadow .25s,background .25s}
+.team li+li::before{content:"";position:absolute;left:-23px;top:50%;width:16px;height:12px;margin-top:-6px;background:#9fb0a7;clip-path:polygon(0 40%,60% 40%,60% 0,100% 50%,60% 100%,60% 60%,0 60%)}
+.team svg{width:40px;height:40px;padding:9px;border-radius:50%;background:#e9efec;stroke:var(--accent);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:background .25s,stroke .25s}
+.team b{display:block;line-height:1.3}.team small{color:var(--soft);display:block;line-height:1.35}
+.team p{grid-column:1/-1;margin:9px 0 0;padding-top:8px;border-top:1px solid #e7ecea;font-size:14px;min-height:30px}
+.team .on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 6px 18px rgb(19 78 74/.16)}
+.team .on svg{background:var(--accent);stroke:#fff}
+.team .on.work svg{animation:ring 1.4s ease-out infinite}
+.team .no{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}.team .no svg{background:var(--red);stroke:#fff}
+.team.off li:not(#at-seek){opacity:.55}.team.off li{box-shadow:none;border-color:var(--rule)}.team.off svg{animation:none!important;background:#e9efec;stroke:var(--soft)}
+@keyframes ring{from{box-shadow:0 0 0 0 rgb(19 78 74/.45)}to{box-shadow:0 0 0 12px rgb(19 78 74/0)}}
 h2{font-size:14px;margin:0 0 8px}
 .docs{list-style:none;margin:0 0 20px;padding:0}
 .docs button{width:100%;text-align:left;border:0;background:none;border-left:3px solid var(--rule);border-radius:0;padding:5px 10px}
@@ -42,13 +55,15 @@ h2{font-size:14px;margin:0 0 8px}
 .docs .read small::after{content:", opened"}
 .rule{font-size:13px;padding:8px 0;border-top:1px solid var(--rule)}
 .rule button{padding:1px 8px;font-size:12px;margin-top:4px}
-.sheet{background:var(--paper);border:1px solid var(--rule);border-radius:4px;padding:22px 24px}
+.sheet{background:var(--paper);border:1px solid var(--rule);border-radius:10px;padding:22px 24px}
 .sheet h2{font-size:19px;margin:0}
 .sheet .sub{color:var(--soft);margin:0 0 14px}
 .line{border-top:1px solid var(--rule);padding:10px 0}
-.line .top{display:grid;grid-template-columns:1fr auto;gap:14px;align-items:center}
-.line pre{font-family:var(--mono);font-size:13px;margin:0}
-.line pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.line .top{display:grid;grid-template-columns:minmax(0,1fr) auto 100px;gap:14px;align-items:center}
+.line .sum{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.line pre{font:12px/1.5 var(--mono);color:var(--soft);margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+#lines{container-type:inline-size}
+.bill{font:13px/1.7 var(--mono);font-size:clamp(8px,calc(100cqw / var(--wide) / .61),13px);overflow:auto;margin:0}
 .mark{justify-self:end;font-weight:600;font-size:13px;padding:2px 9px;border-radius:4px;background:#eef1ef;color:var(--soft);white-space:nowrap}
 .dispute .mark{background:var(--redbg);color:var(--red)}.clear .mark{background:var(--greenbg);color:var(--green)}
 .ask .mark{background:var(--amberbg);color:var(--amber)}
@@ -61,14 +76,15 @@ h2{font-size:14px;margin:0 0 8px}
 .act{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
 .act input[type=text]{flex:1 1 200px;border:1px solid var(--rule);border-radius:6px;padding:6px 8px;background:#fff}
 details summary{cursor:pointer;color:var(--soft);font-size:13px;margin-top:6px}
-.totals{display:grid;grid-template-columns:repeat(3,1fr);margin-top:16px;border-top:2px solid var(--ink)}
-.totals div{padding:12px 14px 0 0}
-.totals b{display:block;font:600 24px/1.2 var(--mono);font-variant-numeric:tabular-nums}
+.totals{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 18px}
+.totals div{padding:12px 16px;border-radius:6px;background:#f5f7f6}
+.totals .d{background:var(--redbg)}.totals .p{background:var(--greenbg)}
+.totals b{display:block;font:600 28px/1.25 var(--mono);font-variant-numeric:tabular-nums}
 .totals .d b{color:var(--red)}.totals .p b{color:var(--green)}.totals .a b{color:var(--amber)}
 .letter{margin-top:20px}
 .letter textarea,.letter input,dialog textarea,dialog input,dialog select{width:100%;border:1px solid var(--rule);border-radius:6px;padding:8px 10px;margin:4px 0 10px;background:#fff}
 .letter textarea{min-height:260px}
-.log{background:var(--paper);border:1px solid var(--rule);border-radius:4px;padding:14px 16px;position:sticky;top:20px;max-height:calc(100vh - 40px);overflow:auto}
+.log{background:var(--paper);border:1px solid var(--rule);border-radius:10px;padding:14px 16px;position:sticky;top:20px;max-height:calc(100vh - 40px);overflow:auto}
 .log ol{list-style:none;margin:0;padding:0;font-size:14px}
 .log li{padding:7px 0;border-top:1px solid #e7ecea}
 .log li:first-child{border:0}
@@ -78,15 +94,15 @@ details summary{cursor:pointer;color:var(--soft);font-size:13px;margin-top:6px}
 .log .quiet{color:var(--soft)}
 .log .now::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:var(--green);animation:beat 1.2s infinite}
 @keyframes beat{50%{opacity:.2}}
-@media(prefers-reduced-motion:reduce){.log .now::before{animation:none}}
+@media(prefers-reduced-motion:reduce){.log .now::before,.team .on.work svg{animation:none}}
 .empty{color:var(--soft)}
 dialog{border:1px solid var(--rule);border-radius:8px;padding:20px 24px;width:min(860px,94vw);max-height:88vh}
 dialog::backdrop{background:rgb(22 33 28/.45)}
 dialog pre{font:13px/1.6 var(--mono);overflow:auto;background:#f5f7f6;padding:14px;border-radius:6px;margin:8px 0 14px}
 dialog textarea{font:13px/1.6 var(--mono);min-height:380px;white-space:pre;overflow:auto}
 mark{background:#ffe58a;color:inherit;padding:2px 0}
-@media(max-width:1080px){main{grid-template-columns:1fr}.log{position:static;max-height:420px}.docs{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}}
-@media(max-width:560px){.papers li{grid-template-columns:1fr 1fr}.papers li>b{grid-column:1/-1}main,header{padding-left:14px;padding-right:14px}.sheet{padding:16px}.line .top{grid-template-columns:1fr auto}.line pre{grid-column:1/-1}.totals b{font-size:18px}}
+@media(max-width:1080px){.team{grid-template-columns:1fr 1fr;gap:10px}.team li+li::before{display:none}main{grid-template-columns:1fr}.log{position:static;max-height:420px}.docs{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}}
+@media(max-width:560px){.team{gap:8px}.team li{padding:10px;grid-template-columns:26px minmax(0,1fr);gap:0 8px}.team svg{width:26px;height:26px;padding:5px}.team small{font-size:12px}.papers li{grid-template-columns:1fr 1fr}.papers li>b{grid-column:1/-1}main,header{padding-left:14px;padding-right:14px}.sheet{padding:16px}.line .top{grid-template-columns:minmax(0,1fr) auto auto;gap:8px}.totals{gap:6px}.totals div{padding:8px}.totals b{font-size:17px}}
 </style>
 </head>
 <body>
@@ -100,6 +116,7 @@ mark{background:#ffe58a;color:inherit;padding:2px 0}
 </header>
 <div class="notice" id="notice" hidden></div>
 <main>
+  <ol class="team" id="team" aria-label="Who is doing what"></ol>
   <section>
     <h2>Paperwork</h2>
     <ul class="docs" id="docs"></ul>
@@ -111,8 +128,8 @@ mark{background:#ffe58a;color:inherit;padding:2px 0}
     <div class="sheet">
       <h2 id="title"></h2>
       <p class="sub" id="status"></p>
-      <div id="lines"></div>
       <div class="totals" id="totals" hidden></div>
+      <div id="lines"></div>
     </div>
     <div class="sheet letter" id="letter" hidden></div>
   </section>
@@ -140,6 +157,7 @@ const say=text=>{$("notice").textContent=text||"";$("notice").hidden=!text};
 const attempt=fn=>async(...a)=>{try{await fn(...a)}catch(e){say(e.message)}};
 const supplier=()=>state.suppliers.find(s=>s.name===$("supplier").value)||state.suppliers[0];
 const doc=id=>supplier().docs.find(d=>d.id===id);
+const money=n=>Number(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
 const squash=t=>t.replace(/\s+/g," ").trim().toLowerCase();
 
 async function load(name,bill){
@@ -159,7 +177,7 @@ function buttons(){
   $("again").hidden=busy||!halted;$("supplier").disabled=$("invoice").disabled=busy;
 }
 function clear(){
-  stream?.close();stream=run=null;plan=[];verdicts=[];decided={};opened=new Set();busy=false;
+  stream?.close();stream=run=null;plan=[];verdicts=[];decided={};opened=new Set();busy=false;idle();
   $("letter").hidden=$("totals").hidden=true;$("log").replaceChildren(el("li",{className:"empty",textContent:"Nothing yet. Start a check to watch it work."}));
 }
 function pick(){  // show the last check of this invoice, finished or not
@@ -181,7 +199,7 @@ function draw(){
   $("title").textContent=$("invoice").value||"No invoice yet";status();
   if(!plan.length){
     const d=doc($("invoice").value);
-    $("lines").replaceChildren(d?el("pre",{textContent:d.text,style:"font:13px/1.7 var(--mono);overflow:auto;margin:0"}):"");
+    $("lines").replaceChildren(d?el("pre",{className:"bill",textContent:d.text,style:"--wide:"+Math.max(...d.text.split("\n").map(r=>r.trimEnd().length),1)}):"");
     $("totals").hidden=true;return;
   }
   $("lines").replaceChildren(...plan.map(line));if(!$("totals").hidden)sums();
@@ -189,15 +207,16 @@ function draw(){
 let totals;
 function sums(){  // a charge the owner accepts is no longer disputed, it will be paid
   const taken=verdicts.filter(v=>v.kind==="dispute"&&decided[v.line_no+v.claim]===false).reduce((n,v)=>n+Number(v.amount),0);
-  $("totals").replaceChildren(...[["p",Number(totals.pay)+taken,"Safe to pay, before tax"],["d",totals.dispute-taken,"Overcharged"],["a",Number(totals.ask),"Waiting for your answer"]]
-    .map(([c,n,w])=>el("div",{className:c},el("b",{textContent:Math.abs(n).toFixed(2)}),w)));
+  $("totals").replaceChildren(...[["d",totals.dispute-taken,"Overcharged"],["p",Number(totals.pay)+taken,"Safe to pay, before tax"],["a",Number(totals.ask),"Waiting for your answer"]]
+    .map(([c,n,w])=>el("div",{className:c},el("b",{textContent:money(Math.abs(n))}),w)));
 }
 function line(l){
   const mine=verdicts.filter(v=>v.line_no===l.line_no),kind=["dispute","ask","clear"].find(k=>mine.some(v=>v.kind===k))||"";
   const accepted=kind==="dispute"&&mine.filter(v=>v.kind==="dispute").every(v=>decided[v.line_no+v.claim]===false);
   const word=accepted?"Accepted by you":{dispute:"Overcharged",ask:"Needs you",clear:"Correct"}[kind]||(run&&!run.over?"Checking":"Not checked");
   return el("div",{className:"line "+kind},
-    el("div",{className:"top"},el("pre",{textContent:l.quote.replace(/\s{2,}/g,"  ")}),el("span",{className:"mark",textContent:word})),
+    el("div",{className:"top"},el("strong",{textContent:`${l.line_no}. ${l.item}`}),el("span",{className:"sum",textContent:money(l.total)}),el("span",{className:"mark",textContent:word})),
+    kind==="dispute"?null:el("pre",{textContent:l.quote.replace(/\s{2,}/g,"  ")}),  // a dispute shows this row among its proof
     ...mine.map(v=>finding(v)));
 }
 function finding(v){
@@ -229,20 +248,53 @@ function beat(){
   const o=$("log"),p=o.parentElement,moved=o.lastChild!==now;o.append(now);if(moved)p.scrollTop=p.scrollHeight;
 }
 setInterval(beat,500);
+function kept(e){  // what the restart did not have to do again
+  const n=opened.size,read=n===1?"the paper it had read":`the ${n} papers it had read`,done=e.plan?plan.length-e.open.length:0;
+  const all=[...(n?[read]:[]),...(e.plan?["its plan"]:[]),...(done?[many(done,"finished line")]:[])];
+  return all.length?`Saved: ${all.join(", ").replace(/, ([^,]*)$/," and $1")}.`:"It had only just started.";
+}
+// The four parts of a check, and which one has the invoice in its hands. Every number is counted from the agent's own events.
+const TEAM=[["seek","Investigator","AI that reads the papers",'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'],
+  ["proof","Proof check","Ordinary code, no AI",'<path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>'],
+  ["review","Reviewer","AI on the supplier's side",'<path d="M12 4v16M7 20h10M5 7h14M5 7l-3 6h6zM19 7l-3 6h6z"/>'],
+  ["you","You","The owner, who decides",'<circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/>']];
+$("team").replaceChildren(...TEAM.map(([id,name,role,icon])=>{const n=el("li",{id:"at-"+id});
+  n.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><div><b>${name}</b><small>${role}</small></div><p></p>`;return n}));
+let at="",angry=false,blocked=0,agreed=0,refuted=0,arguing=0,hold=0,turn;
+const many=(n,one,more=one+"s")=>`${n} ${n===1?one:more}`;
+function hand(to,then,ms=900){
+  clearTimeout(turn);const wait=hold-Date.now();if(wait>0){turn=setTimeout(()=>hand(to,then,ms),wait);return}  // a block stays on the screen long enough to see
+  at=to;angry=false;if(then)turn=setTimeout(()=>{at=then;angry=false;team()},ms);team()}
+function idle(){clearTimeout(turn);at="";angry=false;blocked=agreed=refuted=arguing=hold=0}
+function team(){
+  const sure=verdicts.filter(v=>v.kind!=="ask").length,open=verdicts.filter(v=>v.kind==="ask"||!((v.line_no+v.claim)in decided)&&v.kind==="dispute").length;
+  const left=plan.filter(l=>!verdicts.some(v=>v.line_no===l.line_no)),over=run?.over&&run.status==="done";
+  const text={
+    seek:lost?"Switched off. Omega saved its work":!busy?(plan.length?`Read ${many(opened.size,"paper")}, checked ${many(plan.length-left.length,"line")}`:"Ready to start")
+      :!opened.size?"Starting up":!plan.length?`Read ${many(opened.size,"paper")}, planning`:left.length?`Working on ${left.length===1?"the last line":many(left.length,"line")}`:"Finishing",
+    proof:sure||blocked?`${sure} proved, ${blocked} blocked`:"Blocks a claim without proof",
+    review:arguing&&busy?`Looking for a reason to pay line ${arguing}`:agreed||refuted?`Agreed with ${agreed}, refuted ${refuted}`:"Tries to defend each charge",
+    you:over?(open?`${many(open,"decision")} waiting for you`:verdicts.some(v=>v.kind==="dispute")?"All decided":"Nothing to decide"):"Nothing is sent without you"};
+  $("team").classList.toggle("off",busy&&lost);
+  for(const [id] of TEAM){const n=$("at-"+id),p=n.lastChild,here=busy?at===id:over&&open&&id==="you";
+    n.className=(here?"on":"")+(here&&busy?" work":"")+(here&&angry?" no":"");if(p.textContent!==text[id])p.textContent=text[id]}
+}
 const on={
-  read:e=>{opened.add(e.doc_id);log(`Opened ${KIND[e.kind].toLowerCase()} ${e.doc_id}`,"quiet");draw()},
-  search:e=>log(`Searched for "${e.phrase}": ${e.hits} rows`,"quiet"),
+  proved:e=>{arguing=e.line_no;hand("proof","review",700)},
+  read:e=>{opened.add(e.doc_id);hand("seek");log(`Opened ${KIND[e.kind].toLowerCase()} ${e.doc_id}`,"quiet");draw()},
+  search:e=>log(`Searched for "${e.phrase}": ${e.hits} ${e.hits===1?"row":"rows"}`,"quiet"),
   recall:e=>log(e.count?`Recalled ${e.count} of your earlier decisions`:"No earlier decisions from you to recall","quiet"),
-  plan:e=>{plan=e.lines;log(`Planned ${e.lines.length} lines. They add up to the subtotal of ${e.subtotal}.`);draw()},
-  rejected:e=>log([el("b",{textContent:"Blocked"+(e.line_no?` on line ${e.line_no}`:"")}),el("br"),(NAMES[e.claim]?`It claimed: ${NAMES[e.claim].toLowerCase()}. `:"")+e.text],"blocked"),
-  review:e=>log(e.refuted?`The reviewer refuted line ${e.line_no}, citing ${e.doc_id}: ${e.reason}`
-    :e.ignored?`The reviewer objected to line ${e.line_no} without a real quote, so the objection was ignored.`:`The reviewer agrees on line ${e.line_no}: ${e.reason}`),
-  verdict:e=>{verdicts=verdicts.filter(v=>v.line_no!==e.line_no||v.claim!==e.claim);verdicts.push(e);
+  plan:e=>{plan=e.lines;hand("proof","seek");log(`Planned ${e.lines.length} lines. They add up to the subtotal of ${e.subtotal}.`);draw()},
+  rejected:e=>{if(e.rule!=="refuted"){blocked++;hand("proof","seek",1800);angry=true;hold=Date.now()+1500;team()}log([el("b",{textContent:"Blocked"+(e.line_no?` on line ${e.line_no}`:"")}),el("br"),(NAMES[e.claim]?`It claimed: ${NAMES[e.claim].toLowerCase()}. `:"")+e.text],"blocked")},
+  review:e=>{arguing=0;e.refuted?refuted++:agreed++;hand("review","seek");if(e.refuted){angry=true;hold=Date.now()+900;team()}log(e.refuted?`The reviewer refuted line ${e.line_no}, citing ${e.doc_id}: ${e.reason}`
+    :e.ignored?`The reviewer objected to line ${e.line_no} without a real quote, so the objection was ignored.`:`The reviewer agrees on line ${e.line_no}: ${e.reason}`)},
+  verdict:e=>{verdicts=verdicts.filter(v=>v.line_no!==e.line_no||v.claim!==e.claim);verdicts.push(e);if(e.kind!=="dispute")hand(e.kind==="ask"?"seek":"proof","seek");
     log({dispute:`Proved an overcharge of ${e.amount} on line ${e.line_no}`,clear:`Line ${e.line_no} is correct`,ask:`Line ${e.line_no} needs your answer`}[e.kind]);draw()},
-  resumed:e=>{if(e.plan)plan=e.plan.lines;verdicts=e.verdicts;
-    log([el("b",{textContent:"Carrying on"}),el("br"),e.plan?`${plan.length-e.open.length} of ${plan.length} lines were already finished and saved.`:"No line was finished yet."],"kept");draw()},
-  restarted:e=>{plan=[];verdicts=[];log(e.text,"blocked");draw()},
-  interrupted:e=>log(e.text,"kept"),
+  resumed:e=>{arguing=0;hand("seek");if(e.plan)plan=e.plan.lines;verdicts=e.verdicts;
+    log([el("b",{textContent:"Carrying on"}),el("br"),kept(e)],"kept");draw()},
+  restarted:e=>{plan=[];verdicts=[];idle();hand("seek");log(e.text,"blocked");draw()},
+  interrupted:e=>{const last=[...$("log").children].filter(n=>n!==now).pop();if(last?.dataset.cut)last.remove();  // closing Recoup also cuts off the agent: say it once
+    log(e.text,"kept");[...$("log").children].filter(n=>n!==now).pop().dataset.cut=1},
   stopped:e=>log(e.text,"kept"),
   warning:e=>log(e.text,"blocked"),
   failed:e=>log("The check stopped: "+e.text,"blocked"),
@@ -250,24 +302,26 @@ const on={
     if(!t.subtotal){say("The agent stopped before it had a plan. Run the check again.");return}
     totals=t;$("totals").hidden=false;draw();
     const r=e.stats.rejected;log(`Finished. ${r?`${r} ${r===1?"claim was":"claims were"} blocked on the way.`:"Nothing had to be blocked."}`)},
-  end:e=>{busy=false;beat();run.over=true;run.status=e.status;for(const [n,c,yes] of e.decisions)decided[n+c]=yes;
+  end:e=>{busy=false;clearTimeout(turn);beat();run.over=true;run.status=e.status;for(const [n,c,yes] of e.decisions)decided[n+c]=yes;
     say(e.status==="failed"?"The check could not go on. Finished lines are saved. The reason is in the list on the right.":"");
     draw();buttons();offer();
     api("/api/state").then(fresh=>state=fresh,()=>{})},  // so that this check is found again after looking at another invoice
 };
 function status(){
+  team();
   const left=plan.filter(l=>!verdicts.some(v=>v.line_no===l.line_no)).length;
-  $("status").textContent=busy?(run?.stopping?"Stopping":"Checking now"):run?.over&&run.status!=="done"&&plan.length?`Stopped with ${left} of ${plan.length} lines to go. The rest is saved.`:$("supplier").value;
+  const bad=plan.filter(l=>verdicts.some(v=>v.line_no===l.line_no&&v.kind==="dispute"&&decided[v.line_no+v.claim]!==false)).length;
+  $("status").textContent=busy?(run?.stopping?"Stopping":plan.length?`Checking now. ${plan.length-left} of ${plan.length} lines done`:"Checking now"):run?.over&&run.status==="done"&&plan.length?`${$("supplier").value}. ${bad?`${bad} of ${plan.length} lines ${bad===1?"is":"are"} overcharged.`:"No overcharges."}`:run?.over&&run.status!=="done"&&plan.length?`Stopped with ${left} of ${plan.length} lines to go. The rest is saved.`:$("supplier").value;
 }
 function follow(id){
-  stream?.close();run={id,over:false};busy=true;$("log").replaceChildren();heard=Date.now();quiet=true;lost=false;beat();buttons();draw();
+  stream?.close();run={id,over:false};busy=true;idle();at="seek";$("log").replaceChildren();heard=Date.now();quiet=true;lost=false;beat();buttons();draw();
   const s=stream=new EventSource(`/api/runs/${id}/events`);  // after a lost connection the browser asks only for what it missed
   s.onmessage=m=>{if(s!==stream)return;const e=JSON.parse(m.data);if(e.type==="end")s.close();on[e.type]?.(e)};
   s.onopen=()=>{if(s!==stream)return;lost=false;status()};
-  s.onerror=()=>{if(s!==stream)return;lost=true;beat();$("status").textContent="Recoup is not running. Start it again and this check carries on.";
+  s.onerror=()=>{if(s!==stream)return;lost=true;beat();team();$("status").textContent="Recoup is not running. Start it again and this check carries on.";
     if(s.readyState===2)setTimeout(()=>{if(s===stream){plan=[];verdicts=[];follow(id)}},2000)};
 }
-const fresh=async()=>{clear();$("log").replaceChildren();heard=Date.now();quiet=true;lost=false;busy=true;beat();buttons();
+const fresh=async()=>{clear();$("log").replaceChildren();heard=Date.now();quiet=true;lost=false;busy=true;at="seek";team();beat();buttons();
   try{follow((await api("/api/runs","POST",{supplier:$("supplier").value,invoice_id:$("invoice").value})).run_id)}catch(e){clear();draw();buttons();throw e}};
 $("run").onclick=attempt(async()=>{
   say("");

@@ -34,6 +34,8 @@ def test_sample_invoice_end_to_end(client):
     done = events[-1]
     assert done["type"] == "done", done
     assert done["totals"] == {"subtotal": "1558.55", "dispute": "335.02", "ask": "0.00", "pay": "1223.53"}
+    handed = [(e["type"], e["line_no"]) for e in events if e["type"] in ("proved", "review")]  # the page shows who has the claim
+    assert len(handed) == 10 and all(p == ("proved", r[1]) for p, r in zip(handed[::2], handed[1::2]))
     assert client.post(f"/api/runs/{rid}/letter").status_code == 400  # nothing decided yet
     assert client.post(f"/api/runs/{rid}/send", json={"to": "a@b.co", "subject": "x", "body": "y"}).status_code == 400
     for v in (v for v in done["verdicts"] if v["kind"] == "dispute"):
