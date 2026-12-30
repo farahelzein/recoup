@@ -47,6 +47,8 @@ def test_sample_invoice_end_to_end(client):
     assert letter["body"] == GOOD and letter["to"] == "accounts@harborpaper.example"
     sent = client.post(f"/api/runs/{rid}/send", json={"to": letter["to"], "subject": letter["subject"], "body": letter["body"]}).json()
     assert sent["sent"] is False and "nothing was sent" in sent["text"]
+    menu = client.get("/api/state").json()["suppliers"][0]["runs"]
+    assert [(r["invoice_id"], r["over"], r["ask"]) for r in menu] == [("INV-2041", "52.00", False)]  # accepted charges are left out
     rules = client.get("/api/state").json()["suppliers"][0]["rulings"]
     assert [(r["item"], r["limit"]) for r in rules] == [("Pallet handling fee", "35.00")]
     # The next run may no longer dispute that fee: the gate enforces the owner's decision.
