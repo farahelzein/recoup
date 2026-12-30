@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import socket
 import sys
+import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -44,7 +45,7 @@ def main() -> None:
         return
     import uvicorn
 
-    from .engine import install
+    from .engine import install, warm
     from .server import create_app
 
     port = getattr(a, "port", 8000)
@@ -52,6 +53,7 @@ def main() -> None:
         if probe.connect_ex(("127.0.0.1", port)) == 0:
             sys.exit(f"Recoup is already open: http://127.0.0.1:{port}")
     install()
+    threading.Thread(target=warm, daemon=True).start()
     uvicorn.run(create_app(), host="127.0.0.1", port=port)
 
 
