@@ -117,7 +117,7 @@ details summary{cursor:pointer;color:var(--soft);font-size:13px;margin-top:6px}
 .log .quiet{color:var(--soft)}
 .log .now::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:var(--green);animation:beat 1.2s infinite}
 @keyframes beat{50%{opacity:.2}}
-@media(prefers-reduced-motion:reduce){.log .now::before,.team .on.work svg{animation:none}}
+@media(prefers-reduced-motion:reduce){#invoices .busy i::before,.log .now::before,.team .on.work svg{animation:none}}
 .empty{color:var(--soft)}
 dialog{border:1px solid var(--rule);border-radius:8px;padding:20px 24px;width:min(860px,94vw);max-height:88vh}
 dialog::backdrop{background:rgb(22 33 28/.45)}
