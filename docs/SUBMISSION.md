@@ -2,29 +2,40 @@
 
 The Spaces form (dashboard, Future AGI Hacks, Project submission) closes on 7 January 2027, 11:59 PM IST. You can edit it until then.
 
-## Required fields
+## What the entry says, saved on 30 December 2026
 
-**Track:** 1. Real business problems
+**Problem statement:** Real business problems
+
+**Track:** Best agent for a real job
 
 **Project name:** Recoup
 
-**Problem description:** Small businesses pay supplier invoices that are wrong, because checking one means comparing it with a
-contract, amendments, purchase orders, delivery notes and past invoices. Nobody has time, so old prices, short deliveries,
-unagreed fees and double billing go through. Recoup is for the owner or bookkeeper who pays those invoices. Its agent reads the
-paperwork, checks every line, and shows the exact rows that prove each overcharge. The owner approves each finding, and Recoup
-drafts the email asking for a credit note. Ordinary code checks every quote and number before the owner sees a claim, so the agent
-cannot accuse a supplier without proof. Future AGI traces every step, including each blocked claim. On our 18 test
-invoices, half of them traps, the agent got every line right in two runs out of two.
+**Problem description:**
 
-**Public GitHub repository:** https://github.com/farahelzein/recoup
+> Small businesses pay supplier invoices that are wrong, because checking one means comparing it with a contract, amendments,
+> purchase orders, delivery notes and past invoices. Nobody has time, so old prices, short deliveries, unagreed fees and double
+> billing go through.
+>
+> Recoup is for the owner or bookkeeper who pays those invoices. Its agent reads the paperwork, checks every line, and shows the
+> exact rows that prove each overcharge. The owner approves each finding, and Recoup drafts the email asking for a credit note.
+>
+> It finishes the job even when it is stopped. The agent runs on Omega, which saves every step. In our live test we killed the whole
+> program halfway. After a restart it finished by itself, with every line right. It also got every line right for a new supplier it
+> had never seen. There are no stored answers.
+>
+> Ordinary code checks every quote and number before the owner sees a claim, so the agent cannot accuse a supplier without proof.
+> Future AGI traces every step, including each blocked claim. On our 18 test invoices, half of them traps, the agent got every line
+> right in two runs out of two. Those two runs were before we moved it to Omega.
+>
+> Nothing was built before 15 December. We started on 24 December 2026.
 
-## Optional fields
+**GitHub repository:** https://github.com/farahelzein/recoup
 
-**Demo video, up to 3 minutes:** follow docs/DEMO.md. It is optional, but judges score whether the demo works live, so record it.
+**Demo video:** https://drive.google.com/file/d/12OrLBmPLGs_s8BTB86NeOLrk5ci2i8qT/view?usp=sharing
 
-**Live link:** leave this empty. Recoup runs on the owner's computer and has no login, so do not put it on the open internet.
+**Live link:** empty. Recoup runs on the owner's computer and has no login, so do not put it on the open internet.
 
-**Slides:** not needed.
+**Presentation:** empty.
 
 ## Longer text, for the video description or judges' questions
 
@@ -55,7 +66,7 @@ on the claim checker let 39 false claims through with one cause, which is fixed 
 **Agent design.** Planning that must add up to the invoice, nine tools, rejection and retry, an adversarial reviewer, memory with
 limits, and human approval before anything leaves.
 
-## If we enter "Best agent for a real job"
+## For the track "Best agent for a real job"
 
 The track asks for an agent that really uses Omega. Judges give it a new task and stop it halfway, and it has to finish the job.
 
