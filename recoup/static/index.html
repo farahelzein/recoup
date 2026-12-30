@@ -184,7 +184,13 @@ function draw(){
     $("lines").replaceChildren(d?el("pre",{textContent:d.text,style:"font:13px/1.7 var(--mono);overflow:auto;margin:0"}):"");
     $("totals").hidden=true;return;
   }
-  $("lines").replaceChildren(...plan.map(line));
+  $("lines").replaceChildren(...plan.map(line));if(!$("totals").hidden)sums();
+}
+let totals;
+function sums(){  // a charge the owner accepts is no longer disputed, it will be paid
+  const taken=verdicts.filter(v=>v.kind==="dispute"&&decided[v.line_no+v.claim]===false).reduce((n,v)=>n+Number(v.amount),0);
+  $("totals").replaceChildren(...[["p",Number(totals.pay)+taken,"Safe to pay, before tax"],["d",totals.dispute-taken,"Overcharged"],["a",Number(totals.ask),"Waiting for your answer"]]
+    .map(([c,n,w])=>el("div",{className:c},el("b",{textContent:Math.abs(n).toFixed(2)}),w)));
 }
 function line(l){
   const mine=verdicts.filter(v=>v.line_no===l.line_no),kind=["dispute","ask","clear"].find(k=>mine.some(v=>v.kind===k))||"";
@@ -242,9 +248,7 @@ const on={
   failed:e=>log("The check stopped: "+e.text,"blocked"),
   done:e=>{const t=e.totals;verdicts=e.verdicts;
     if(!t.subtotal){say("The agent stopped before it had a plan. Run the check again.");return}
-    draw();$("totals").hidden=false;
-    $("totals").replaceChildren(...[["p",t.pay,"Safe to pay, before tax"],["d",t.dispute,"Overcharged"],["a",t.ask,"Waiting for your answer"]]
-      .map(([c,n,w])=>el("div",{className:c},el("b",{textContent:n}),w)));
+    totals=t;$("totals").hidden=false;draw();
     const r=e.stats.rejected;log(`Finished. ${r?`${r} ${r===1?"claim was":"claims were"} blocked on the way.`:"Nothing had to be blocked."}`)},
   end:e=>{busy=false;beat();run.over=true;run.status=e.status;for(const [n,c,yes] of e.decisions)decided[n+c]=yes;
     say(e.status==="failed"?"The check could not go on. Finished lines are saved. The reason is in the list on the right.":"");
