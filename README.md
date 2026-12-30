@@ -11,6 +11,8 @@ each finding, and nothing is sent without them.
 The agent runs on [Omega](https://github.com/future-agi/omega), Future AGI's agent framework. Stop it halfway, or kill it, and it
 finishes the job from its last saved step.
 
+**[Watch the demo video](https://drive.google.com/file/d/12OrLBmPLGs_s8BTB86NeOLrk5ci2i8qT/view?usp=sharing)** (2:19). Real runs with Claude, and only the waiting is sped up.
+
 Built for Future AGI Hacks. Work started on 24 December 2026, and nothing existed before 15 December.
 
 ## Why you can trust it
