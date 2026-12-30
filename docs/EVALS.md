@@ -1,7 +1,7 @@
 # Evals
 
 The runs with Claude in sections 2 and later were made on 25 December 2026, before the agent moved to Omega. The prompts and tools are
-the same, but only the two checks under "Two live checks on Omega" have been run with Claude since.
+the same, but only the three live checks on Omega below have been run with Claude since.
 
 ## 1. Attacking the proof gate
 
@@ -65,7 +65,17 @@ first try is what you see here. `python -m evals.live_check killed` and `python 
 | Four PDFs in dirhams from a supplier that is not in the sample data, with file names such as `scan_0031.pdf` | All 4 lines right: an old price, a short delivery, a delivery fee that the price list rules out, and a price rise that was agreed | 51 s | $0.11 |
 
 The proof gate had nothing to reject in either. We wrote the second supplier's papers ourselves (`evals/unseen/`), so they show that
-Recoup copes with a new layout, not with every layout. Reading a photo or a scan has not been tried with Claude yet.
+Recoup copes with a new layout, not with every layout.
+
+### A live check from photos
+
+On 30 December 2026 we ran `python -m evals.record_demo photos` once, on the same laptop. It drops three pictures of a third supplier's papers
+on the page: a price agreement, a delivery note that lies on its side, and an invoice. Claude copied every word and number correctly, and all 4
+lines were right: an old price, a short delivery, a fee that the agreement rules out, and one correct line. It took 95 s and $0.20, and
+the proof gate had nothing to reject.
+
+The pictures (`evals/unseen_photos/`) are made by computer to look like phone photos: at an angle, in uneven light, with a shadow. Creased
+paper, handwriting and bad focus have not been tried.
 
 ## 2. The whole agent
 

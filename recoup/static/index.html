@@ -306,6 +306,16 @@ function show(id,quote){
   box.showModal();
 }
 const NEW="A new supplier";
+// Claude refuses a photo as large as phones take them, and does not turn one that lies on its side. The browser does both.
+async function shrink(f){
+  if(!/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name))return f;
+  let p;try{p=await createImageBitmap(f)}catch{return f}
+  const k=Math.min(1,2576/Math.max(p.width,p.height));if(k===1&&/\.(png|webp)$/i.test(f.name))return f;
+  const c=el("canvas",{width:Math.round(p.width*k),height:Math.round(p.height*k)}),x=c.getContext("2d");
+  x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(p,0,0,c.width,c.height);
+  const b=await new Promise(done=>c.toBlob(done,"image/jpeg",.92));
+  return b?new File([b],f.name.replace(/\.\w+$/,".jpg")):f;
+}
 function addPapers(files){
   const box=$("dialog"),err=el("p",{role:"alert"}),list=el("ul",{className:"papers"}),items=[];
   const who=el("select",{},...state.suppliers.map(x=>el("option",{value:x.name,textContent:x.name})),el("option",{value:"",textContent:NEW}));
@@ -323,8 +333,8 @@ function addPapers(files){
     if(d.supplier&&!who.value&&!name.value)name.value=d.supplier;
   };
   const take=async fs=>{err.textContent="";
-    for(const f of fs){const wait=el("li",{textContent:`Reading ${f.name}`});list.append(wait);
-      try{const r=await fetch("/api/read?name="+encodeURIComponent(f.name),{method:"POST",body:f}),d=await r.json();
+    for(const file of fs){const wait=el("li",{textContent:`Reading ${file.name}`});list.append(wait);
+      try{const f=await shrink(file),r=await fetch("/api/read?name="+encodeURIComponent(f.name),{method:"POST",body:f}),d=await r.json();
         if(!r.ok)throw new Error(d.detail);
         if(d.supplier&&!settled){  // the first paper that names its supplier decides, unless the owner already did
           settled=true;const known=state.suppliers.some(x=>x.name===d.supplier);
