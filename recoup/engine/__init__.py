@@ -35,6 +35,12 @@ def install() -> None:
         raise RuntimeError(f"Omega could not be installed: {done.stderr.strip()[-400:]}")
 
 
+def warm() -> None:
+    """Load Omega once and leave. The first load can take half a minute on Windows, and this way nobody has to watch it."""
+    quiet = subprocess.DEVNULL
+    subprocess.run([node(), "run.mjs"], cwd=HERE, stdin=quiet, stdout=quiet, stderr=quiet)
+
+
 def node() -> str:
     root = Path(nodejs_wheel.__file__).parent
     return str(root / "node.exe" if os.name == "nt" else root / "bin" / "node")

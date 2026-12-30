@@ -76,6 +76,9 @@ details summary{cursor:pointer;color:var(--soft);font-size:13px;margin-top:6px}
 .log .blocked b{color:var(--red)}
 .log .kept{background:var(--greenbg);margin:0 -16px;padding:9px 16px;border-left:4px solid var(--green)}
 .log .quiet{color:var(--soft)}
+.log .now::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:var(--green);animation:beat 1.2s infinite}
+@keyframes beat{50%{opacity:.2}}
+@media(prefers-reduced-motion:reduce){.log .now::before{animation:none}}
 .empty{color:var(--soft)}
 dialog{border:1px solid var(--rule);border-radius:8px;padding:20px 24px;width:min(860px,94vw);max-height:88vh}
 dialog::backdrop{background:rgb(22 33 28/.45)}
@@ -211,7 +214,15 @@ function finding(v){
     RULEABLE.includes(v.claim)?el("label",{},keep," Remember for next time"):null));
   return box;
 }
-function log(node,cls=""){const o=$("log");o.append(el("li",{className:cls},...[].concat(node)));const p=o.parentElement;p.scrollTop=p.scrollHeight}
+function log(node,cls=""){heard=Date.now();quiet=false;$("log").append(el("li",{className:cls},...[].concat(node)));beat()}
+let heard=0,quiet=true,lost=false;  // the last entry shows that the agent is at work, because Claude can think for a while without a word
+const now=el("li",{className:"now",ariaHidden:"true"});
+function beat(){
+  if(!busy||lost){now.remove();return}
+  now.textContent=`${run?.stopping?"Stopping":quiet?"Starting the agent. The first step takes the longest":"Working on the next step"} (${Math.round((Date.now()-heard)/1000)} s)`;
+  const o=$("log"),p=o.parentElement,moved=o.lastChild!==now;o.append(now);if(moved)p.scrollTop=p.scrollHeight;
+}
+setInterval(beat,500);
 const on={
   read:e=>{opened.add(e.doc_id);log(`Opened ${KIND[e.kind].toLowerCase()} ${e.doc_id}`,"quiet");draw()},
   search:e=>log(`Searched for "${e.phrase}": ${e.hits} rows`,"quiet"),
@@ -235,7 +246,7 @@ const on={
     $("totals").replaceChildren(...[["p",t.pay,"Safe to pay, before tax"],["d",t.dispute,"Overcharged"],["a",t.ask,"Waiting for your answer"]]
       .map(([c,n,w])=>el("div",{className:c},el("b",{textContent:n}),w)));
     const r=e.stats.rejected;log(`Finished. ${r?`${r} ${r===1?"claim was":"claims were"} blocked on the way.`:"Nothing had to be blocked."}`)},
-  end:e=>{busy=false;run.over=true;run.status=e.status;for(const [n,c,yes] of e.decisions)decided[n+c]=yes;
+  end:e=>{busy=false;beat();run.over=true;run.status=e.status;for(const [n,c,yes] of e.decisions)decided[n+c]=yes;
     say(e.status==="failed"?"The check could not go on. Finished lines are saved. The reason is in the list on the right.":"");
     draw();buttons();offer();
     api("/api/state").then(fresh=>state=fresh,()=>{})},  // so that this check is found again after looking at another invoice
@@ -245,13 +256,14 @@ function status(){
   $("status").textContent=busy?(run?.stopping?"Stopping":"Checking now"):run?.over&&run.status!=="done"&&plan.length?`Stopped with ${left} of ${plan.length} lines to go. The rest is saved.`:$("supplier").value;
 }
 function follow(id){
-  stream?.close();run={id,over:false};busy=true;$("log").replaceChildren();buttons();draw();
+  stream?.close();run={id,over:false};busy=true;$("log").replaceChildren();heard=Date.now();quiet=true;lost=false;beat();buttons();draw();
   const s=stream=new EventSource(`/api/runs/${id}/events`);  // after a lost connection the browser asks only for what it missed
   s.onmessage=m=>{if(s!==stream)return;const e=JSON.parse(m.data);if(e.type==="end")s.close();on[e.type]?.(e)};
-  s.onerror=()=>{if(s!==stream)return;$("status").textContent="Recoup is not running. Start it again and this check carries on.";
+  s.onopen=()=>{if(s!==stream)return;lost=false;status()};
+  s.onerror=()=>{if(s!==stream)return;lost=true;beat();$("status").textContent="Recoup is not running. Start it again and this check carries on.";
     if(s.readyState===2)setTimeout(()=>{if(s===stream){plan=[];verdicts=[];follow(id)}},2000)};
 }
-const fresh=async()=>{clear();busy=true;buttons();
+const fresh=async()=>{clear();$("log").replaceChildren();heard=Date.now();quiet=true;lost=false;busy=true;beat();buttons();
   try{follow((await api("/api/runs","POST",{supplier:$("supplier").value,invoice_id:$("invoice").value})).run_id)}catch(e){clear();draw();buttons();throw e}};
 $("run").onclick=attempt(async()=>{
   say("");
@@ -295,6 +307,7 @@ function addPapers(files){
   const who=el("select",{},...state.suppliers.map(x=>el("option",{value:x.name,textContent:x.name})),el("option",{value:"",textContent:NEW}));
   const name=el("input",{placeholder:"Supplier's name",ariaLabel:"Supplier's name"}),input=el("input",{type:"file",multiple:true});
   const zone=el("label",{className:"drop"},input,"Drop the invoice and its papers here, or click to choose. PDF, Word, pictures or text.");
+  let settled=false;who.oninput=name.oninput=()=>settled=true;
   who.value=supplier()?.name||"";name.hidden=!!who.value;who.onchange=()=>{name.hidden=!!who.value;if(!name.hidden)name.focus()};
   const row=d=>{
     const kind=el("select",{ariaLabel:"Kind"},...Object.entries(KIND).map(([v,t])=>el("option",{value:v,textContent:t})));kind.value=d.kind;
@@ -309,8 +322,9 @@ function addPapers(files){
     for(const f of fs){const wait=el("li",{textContent:`Reading ${f.name}`});list.append(wait);
       try{const r=await fetch("/api/read?name="+encodeURIComponent(f.name),{method:"POST",body:f}),d=await r.json();
         if(!r.ok)throw new Error(d.detail);
-        if(d.supplier&&!items.length&&!state.suppliers.some(x=>x.name===d.supplier)){who.value="";who.onchange();name.value=d.supplier}
-        else if(d.supplier&&!items.length)who.value=d.supplier,who.onchange();
+        if(d.supplier&&!settled){  // the first paper that names its supplier decides, unless the owner already did
+          settled=true;const known=state.suppliers.some(x=>x.name===d.supplier);
+          who.value=known?d.supplier:"";who.onchange();if(!known)name.value=d.supplier}
         row(d)}
       catch(e){err.textContent+=e.message+" "}
       wait.remove()}
