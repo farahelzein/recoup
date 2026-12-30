@@ -3,6 +3,7 @@
     pip install playwright
     python -m evals.record_demo killed --env PATH     one check, with the whole program killed after the third line, then the owner's part
     python -m evals.record_demo unseen --env PATH     a supplier that Recoup has never seen, from four PDFs
+    python -m evals.record_demo photos --env PATH     another one, from three photos taken at an angle, one of them sideways
 
 It clicks the page the way an owner would, in a separate window of the Chrome that is installed. Every picture is saved with its time, and
 `marks.json` says when each step happened, so the waiting can be cut later without changing what the screen showed.
@@ -21,6 +22,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from playwright.sync_api import sync_playwright
+
+from .run_evals import cost
 
 HERE = Path(__file__).parent
 PORT = 8130
@@ -127,23 +130,30 @@ def killed(r: Recorder, home: Path, server: subprocess.Popen) -> subprocess.Pope
     return server
 
 
-def unseen(r: Recorder, home: Path, server: subprocess.Popen) -> subprocess.Popen:
-    page, pdfs = r.page, sorted((HERE / "unseen").glob("*.pdf"))
+def unseen(r: Recorder, home: Path, server: subprocess.Popen, folder="unseen", invoice="AN-20877") -> subprocess.Popen:
+    page, files = r.page, sorted((HERE / folder).iterdir())
     r.press(page.locator("#add"))
     r.mark("add")
-    page.set_input_files("#dialog input[type=file]", pdfs)
-    page.wait_for_function(f"document.querySelectorAll('.papers li b').length === {len(pdfs)}", timeout=60_000)
+    page.set_input_files("#dialog input[type=file]", files)
+    page.wait_for_function(f"document.querySelectorAll('.papers li b').length === {len(files)}", timeout=240_000)
+    page.screenshot(path=r.out / "papers.png")
     if page.locator("#dialog select").first.input_value():
         sys.exit("The page did not see that these papers are from a new supplier.")
+    for paper in page.locator(".papers li").all():
+        print(paper.locator("b").inner_text(), paper.locator("select").input_value(), paper.locator("input").input_value(), sep=" | ")
     r.rest(3)
     r.press(page.locator("#dialog button", has_text="Add these papers"))
-    page.wait_for_function("document.querySelector('#title').textContent === 'AN-20877'", timeout=20_000)
+    page.wait_for_function("document.querySelector('#title').textContent === '" + invoice + "'", timeout=20_000)
     r.mark("new")
     r.rest(2.5)
     r.press(page.locator("#run"))
     r.mark("check")
     finish(r)
     return server
+
+
+def photos(r: Recorder, home: Path, server: subprocess.Popen) -> subprocess.Popen:
+    return unseen(r, home, server, "unseen_photos", "LN-3312")
 
 
 def finish(r: Recorder) -> None:
@@ -157,7 +167,7 @@ def finish(r: Recorder) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("part", choices=("killed", "unseen"))
+    p.add_argument("part", choices=("killed", "unseen", "photos"))
     p.add_argument("--env", default=".env", help="the file with the keys")
     p.add_argument("--out", type=Path, default=Path("demo-recording"))
     p.add_argument("--browser", default="chrome", help="'chrome' for the installed Chrome, or a path")
@@ -179,14 +189,15 @@ def main() -> None:
             page.wait_for_function("document.querySelector('#invoice').options.length > 0")
             r = Recorder(page, out)
             try:
-                server = {"killed": killed, "unseen": unseen}[a.part](r, home, server)
+                server = {"killed": killed, "unseen": unseen, "photos": photos}[a.part](r, home, server)
                 r.mark("end")
             finally:
                 page.screenshot(path=out / "last.png")
                 browser.close()
     finally:
         server.kill()
-    print(f"pictures: {out}\nruns: {home / 'workspace' / 'runs'}")
+    spent = [cost(t) or 0 for t in (home / "workspace").rglob("trace.jsonl")]
+    print(f"dollars: {sum(spent):.4f}\npictures: {out}\nruns: {home / 'workspace' / 'runs'}")
 
 
 if __name__ == "__main__":

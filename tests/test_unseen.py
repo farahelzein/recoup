@@ -246,6 +246,11 @@ def test_files_that_cannot_be_read_say_so(name):
         papers.read(name, b"garbage")
 
 
+def test_an_iphone_photo_the_browser_could_not_open_says_what_to_do():
+    with pytest.raises(papers.Unreadable, match="screenshot"):
+        papers.read("IMG_2041.HEIC", b"garbage")
+
+
 # ---- the four PDFs of the live check -------------------------------------------------------------------
 
 

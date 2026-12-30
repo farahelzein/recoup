@@ -64,6 +64,9 @@ def _text(name: str, data: bytes) -> str:
             return re.sub(r"[,;\t](?=\S)", "   ", text) if end in (".csv", ".tsv") and '"' not in text else text
     except Exception as e:
         raise Unreadable(f"{name} could not be opened ({type(e).__name__}).") from None
+    if end in (".heic", ".heif"):
+        raise Unreadable(f"{name} is an iPhone photo in Apple's own format, which this browser cannot open. Take a screenshot of the photo, or "
+                         "save it as a JPEG, and add that.")
     raise Unreadable(f"{name} is a kind of file Recoup cannot read. Use a PDF, a Word file, a picture or plain text.")
 
 
